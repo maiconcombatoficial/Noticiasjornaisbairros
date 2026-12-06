@@ -39,7 +39,7 @@
       "tipo": "gnews",
       "escopo": "local",
       "site": "https://ricmais.com.br",
-      "consulta": "site:ricmais.com.br Florianópolis"
+      "consulta": "(site:ricmais.com.br OR site:ric.com.br) Florianópolis"
     },
     {
       "id": "ocp",
@@ -332,7 +332,7 @@
   "gnews_por_bairro": {
     "_comentario": "Além das fontes acima, o coletor faz uma busca no Google Notícias por bairro (\"<nome do bairro>\" Florianópolis). Para não exagerar, a cada coleta roda apenas um lote; o lote avança em rodízio.",
     "ativo": true,
-    "lote": 12
+    "lote": 6
   },
   "excluir_titulos": {
     "_comentario": "Expressões regulares (sem acentos, minúsculas) aplicadas ao título: o que casar não entra no app.",

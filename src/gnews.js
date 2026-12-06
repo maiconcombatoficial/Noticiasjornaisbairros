@@ -6,7 +6,12 @@
  *    interno "batchexecute" (mesma técnica de bibliotecas abertas como googlenewsdecoder).
  * Qualquer falha devolve null e o link original é mantido.
  */
+const { espacador } = require('./util');
+
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+// Todos os pedidos ao Google Notícias (buscas e resolução de links) passam por aqui, um a cada 1,5 s:
+// pedidos em rajada levavam bloqueio temporário (HTTP 429).
+const esperarGoogle = espacador(Number(process.env.GOOGLE_INTERVALO_MS || 1500));
 
 function extrairId(url) {
   const m = String(url).match(/news\.google\.com\/(?:rss\/)?articles\/([A-Za-z0-9_-]+)/);
@@ -53,6 +58,7 @@ function extrairUrlDaResposta(texto) {
 }
 
 async function resolverPelaApi(id, timeoutMs) {
+  await esperarGoogle();
   const pagina = await comTimeout(timeoutMs, (signal) => fetch(`https://news.google.com/rss/articles/${id}`, {
     signal, redirect: 'follow', headers: { 'user-agent': USER_AGENT, accept: 'text/html' },
   }));
@@ -61,6 +67,7 @@ async function resolverPelaApi(id, timeoutMs) {
   if (pagina.url && !/news\.google\.com/.test(pagina.url)) return pagina.url;
   const params = extrairParametros(await pagina.text());
   if (!params) return null;
+  await esperarGoogle();
   const resp = await comTimeout(timeoutMs, (signal) => fetch('https://news.google.com/_/DotsSplashUi/data/batchexecute', {
     signal, method: 'POST',
     headers: { 'user-agent': USER_AGENT, 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' },
@@ -84,4 +91,4 @@ async function resolverUrl(url, { timeoutMs = 12000 } = {}) {
   return resolvida;
 }
 
-module.exports = { resolverUrl, extrairId, decodificarBase64, extrairParametros, extrairUrlDaResposta, montarCorpoBatch };
+module.exports = { esperarGoogle, resolverUrl, extrairId, decodificarBase64, extrairParametros, extrairUrlDaResposta, montarCorpoBatch };

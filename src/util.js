@@ -100,8 +100,32 @@ function parseData(texto) {
   return d.toISOString();
 }
 
+/** Página de etiqueta, categoria, autor ou busca de um portal: não é uma matéria. */
+function naoEhMateria(url, titulo) {
+  if (/^\s*(tag|tags|categoria|categorias|category|arquivos?|autor|author|editoria|assunto|tema)\s*[:\-–—|]/i.test(String(titulo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase())) return true;
+  try {
+    const u = new URL(url);
+    if (/news\.google\./i.test(u.hostname)) return false;
+    const p = u.pathname.toLowerCase().replace(/\/+$/, '');
+    if (!p || p === '') return true; // página inicial do portal
+    if (/\/(tag|tags|categoria|categorias|category|author|autor|autores|editoria|editorias|busca|search|page)(\/|$)/.test(p)) return true;
+  } catch { /* url inválida: deixa passar */ }
+  return false;
+}
+
+/** Espaça pedidos a um mesmo serviço (ex.: Google Notícias), para não levar bloqueio por excesso (HTTP 429). */
+function espacador(intervaloMs) {
+  let proximo = 0;
+  return async () => {
+    const agora = Date.now();
+    const vez = Math.max(agora, proximo);
+    proximo = vez + intervaloMs;
+    if (vez > agora) await new Promise((r) => setTimeout(r, vez - agora));
+  };
+}
+
 function agoraIso() {
   return new Date().toISOString();
 }
 
-module.exports = { decodificarEntidades, limparHtml, normalizar, chaveTitulo, slug, hash, normalizarUrl, parseData, agoraIso };
+module.exports = { naoEhMateria, espacador, decodificarEntidades, limparHtml, normalizar, chaveTitulo, slug, hash, normalizarUrl, parseData, agoraIso };

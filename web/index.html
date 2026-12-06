@@ -66,6 +66,7 @@
       <button data-h="0">Tudo</button>
     </div>
     <label class="alternar" id="rotulo-geral"><input type="checkbox" id="incluir-geral" checked> <span>Incluir notícias gerais de Floripa</span></label>
+    <button class="btn-pautas btn-resumo" id="btn-resumo" type="button" title="As notícias mais importantes das últimas 24 horas, no geral e por região">🗞️ Resumo do dia</button>
     <button class="btn-pautas" id="btn-pautas" type="button" title="Matérias em que a comunidade reclama, cobra ou pede providências">📣 Pautas da comunidade <span class="n">0</span></button>
     <button class="btn-pautas btn-agenda" id="btn-agenda" type="button" title="Cursos, treinamentos, palestras e eventos">🎓 Cursos e eventos <span class="n">0</span></button>
     <button class="btn-arquivadas btn-lote" id="btn-lote" type="button">🎨 Carrossel em Lote <span class="n">0</span></button>
@@ -119,6 +120,15 @@
   <div id="lista-fontes"></div>
 </dialog>
 
+<dialog id="dlg-resumo" class="painel">
+  <div class="painel-cabecalho">
+    <h2>Resumo do dia</h2>
+    <button class="btn-icone" id="fechar-resumo" aria-label="Fechar">✕</button>
+  </div>
+  <div class="resumo-acoes"><button id="copiar-resumo" type="button">📋 Copiar resumo em texto</button></div>
+  <div id="resumo-corpo"></div>
+</dialog>
+
 <template id="tpl-card">
   <article class="card">
     <div class="card-fundo"></div>
@@ -132,6 +142,7 @@
         <div class="tags"></div>
       </div>
     </a>
+    <div class="card-versoes" hidden></div>
     <div class="card-acoes">
       <a class="acao carrossel" target="_blank" rel="noopener" title="Pedir ao @Orbis um carrossel desta matéria pelo WhatsApp">🎨 Gerar carrossel</a>
       <button class="acao carrossel copiar-carrossel" type="button" title="Copiar o pedido ao @Orbis com o link desta matéria"><span>📋 Copiar link para Carrossel</span></button>

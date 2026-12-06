@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  issues: write   # abre/fecha avisos de fonte com problema
   pages: write
   id-token: write
 
@@ -33,7 +34,14 @@ jobs:
         env:
           DB_PATH: ":memory:"
           EXPORT_DIAS: "10"
+          # opcional: token do bot do Telegram (Settings → Secrets and variables → Actions). Sem ele, o envio fica desligado.
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: npm run coletar
+      - name: Avisar fontes com problema (abre/fecha issues)
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node src/alertas.js
       - name: Salvar JSON atualizado no repositório
         run: |
           git config user.name "github-actions[bot]"

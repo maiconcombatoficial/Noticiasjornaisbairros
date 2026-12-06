@@ -5,18 +5,26 @@
  *
  * Uso:  node src/coletor.js            (uma coleta e sai)
  *       node src/coletor.js --so-exportar
- * Variáveis: DB_PATH, RETENCAO_DIAS, EXPORT_DIAS, EXPORT_MAX, TIMEOUT_MS, CONCORRENCIA, GNEWS_BAIRROS
+ * Variáveis: DB_PATH, RETENCAO_DIAS, EXPORT_DIAS, EXPORT_MAX, TIMEOUT_MS, CONCORRENCIA, GNEWS_BAIRROS, IMAGENS_POR_COLETA,
+ *            TELEGRAM_BOT_TOKEN
+ *
+ * Saída em web/api/: noticias.json (últimos 3 dias: o app abre rápido), antigas.json (o resto, baixado só quando
+ * o usuário pede um período maior), resumo.json (resumo do dia), status.json (fontes + estado entre coletas), bairros.json.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const { parseFeed } = require('./rss');
 const { classificar, resumoConfig } = require('./classificar');
 const { classificarAssuntos, listaAssuntos } = require('./assuntos');
-const { resolverUrl } = require('./gnews');
+const { resolverUrl, esperarGoogle } = require('./gnews');
+const { agrupar } = require('./agrupar');
+const { buscarImagem } = require('./imagens');
+const { montarResumo } = require('./resumo');
+const { enviarTelegram } = require('./telegram');
 const { avaliarPauta } = require('./pautas');
 const { avaliarAgenda, listaTiposAgenda, listaTemasAgenda } = require('./agenda');
 const { abrir } = require('./db');
-const { hash, normalizarUrl, chaveTitulo, agoraIso, normalizar } = require('./util');
+const { hash, normalizarUrl, chaveTitulo, agoraIso, normalizar, naoEhMateria } = require('./util');
 
 const RAIZ = path.resolve(__dirname, '..');
 const DIR_WEB_API = path.join(RAIZ, 'web', 'api');
@@ -29,7 +37,9 @@ const CONFIG = {
   concorrencia: Number(process.env.CONCORRENCIA || 4),
   gnewsBairros: (process.env.GNEWS_BAIRROS || 'true') !== 'false',
   resolverGnews: (process.env.RESOLVER_GNEWS || 'true') !== 'false',
-  resolverAntigos: Number(process.env.RESOLVER_ANTIGOS || 80),
+  resolverAntigos: Number(process.env.RESOLVER_ANTIGOS || 20),
+  imagensPorColeta: Number(process.env.IMAGENS_POR_COLETA || 60),
+  recentesHoras: 72, // o que vai em noticias.json; o resto vai em antigas.json
   falhasParaPausar: 8,
 };
 const USER_AGENT = 'Mozilla/5.0 (compatible; NoticiasFloripaBairros/1.0; +https://github.com/maiconcombatoficial/Noticiasjornaisbairros)';
@@ -40,12 +50,18 @@ function carregarJson(nome) {
   return JSON.parse(fs.readFileSync(env ? path.resolve(env) : path.join(__dirname, nome), 'utf8'));
 }
 
+function carregarJsonOpcional(nome) {
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, nome), 'utf8')); } catch { return {}; }
+}
+
 function urlGnews(consulta) {
   const q = `${consulta} when:3d`;
   return `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=pt-BR&gl=BR&ceid=BR:pt-419`;
 }
 
-async function baixar(url, timeoutMs) {
+async function baixar(url, timeoutMs, tentativa = 1) {
+  const google = /news\.google\./i.test(url);
+  if (google) await esperarGoogle();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -54,6 +70,12 @@ async function baixar(url, timeoutMs) {
       redirect: 'follow',
       headers: { 'user-agent': USER_AGENT, accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.8', 'accept-language': 'pt-BR,pt;q=0.9' },
     });
+    if (r.status === 429 && google && tentativa === 1) {
+      // o Google pediu calma: espera e tenta mais uma vez
+      clearTimeout(timer);
+      await new Promise((ok) => setTimeout(ok, 20000));
+      return baixar(url, timeoutMs, 2);
+    }
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const texto = await r.text();
     if (!/<(rss|feed|rdf:RDF|channel|item|entry)\b/i.test(texto.slice(0, 5000))) {
@@ -152,6 +174,7 @@ async function coletarFonte(db, fonte, bairrosCfg, log, exclusoes = []) {
     for (const item of feed.itens) {
       const tituloNorm = normalizar(item.titulo);
       if (exclusoes.some((re) => re.test(tituloNorm))) { resultado.descartadas++; continue; }
+      if (naoEhMateria(item.link, item.titulo)) { resultado.descartadas++; continue; }
       const cls = classificar({ titulo: item.titulo, resumo: item.resumo, conteudo: item.conteudo }, fonte, bairrosCfg);
       if (!cls.floripa) { resultado.descartadas++; continue; }
       candidatos.push({ item, cls });
@@ -164,6 +187,7 @@ async function coletarFonte(db, fonte, bairrosCfg, log, exclusoes = []) {
     }
     db.transacao(() => {
       for (const { item, cls } of candidatos) {
+        if (item.linkResolvido && naoEhMateria(item.linkResolvido, item.titulo)) { resultado.descartadas++; continue; }
         const assuntos = classificarAssuntos({ titulo: item.titulo, resumo: item.resumo, conteudo: item.conteudo });
         const { pauta } = avaliarPauta({ titulo: item.titulo, resumo: item.resumo, conteudo: item.conteudo }, cls.bairros.length > 0, cls.bairros.length > 0 || cls.regioes.length > 0);
         const ag = avaliarAgenda({ titulo: item.titulo, resumo: item.resumo, conteudo: item.conteudo });
@@ -176,6 +200,7 @@ async function coletarFonte(db, fonte, bairrosCfg, log, exclusoes = []) {
       fonte_id: fonte.id, nome: fonte.nome, tipo: fonte.tipo,
       ultimo_ok: agoraIso(), ultimo_erro: anterior.ultimo_erro || null, erro: null, falhas_seguidas: 0,
       total_itens: (anterior.total_itens || 0) + resultado.novas, itens_ultima: resultado.itens, novos_ultima: resultado.novas, ultima_coleta: agoraIso(),
+      vazias_seguidas: resultado.itens === 0 ? (anterior.vazias_seguidas || 0) + 1 : 0,
     });
     log(`✓ ${fonte.nome}: ${resultado.itens} itens, ${resultado.novas} novas, ${resultado.descartadas} fora de Floripa${resultado.resolvidas ? `, ${resultado.resolvidas} links resolvidos` : ''}`);
   } catch (e) {
@@ -184,6 +209,7 @@ async function coletarFonte(db, fonte, bairrosCfg, log, exclusoes = []) {
       fonte_id: fonte.id, nome: fonte.nome, tipo: fonte.tipo,
       ultimo_ok: anterior.ultimo_ok || null, ultimo_erro: agoraIso(), erro: resultado.erro,
       falhas_seguidas: (anterior.falhas_seguidas || 0) + 1, total_itens: anterior.total_itens || 0, itens_ultima: 0, novos_ultima: 0, ultima_coleta: agoraIso(),
+      vazias_seguidas: anterior.vazias_seguidas || 0,
     });
     log(`✗ ${fonte.nome}: ${resultado.erro}`);
   }
@@ -226,46 +252,93 @@ function agendaSemente(x) {
   return { agenda: ag.agenda, agenda_temas: JSON.stringify(ag.agenda ? (ag.temas.length ? ag.temas : ['outros']) : []) };
 }
 
-/** Semeia o banco com o JSON exportado anteriormente (útil quando o banco é novo, ex.: GitHub Actions). */
+function lerJsonSeExistir(nome) {
+  const arq = path.join(DIR_WEB_API, nome);
+  if (!fs.existsSync(arq)) return null;
+  try { return JSON.parse(fs.readFileSync(arq, 'utf8')); } catch (e) { console.warn(`não consegui ler ${nome}:`, e.message); return null; }
+}
+
+/**
+ * Semeia o banco com os JSON exportados antes (útil quando o banco é novo, ex.: GitHub Actions, que começa do zero
+ * a cada coleta). Recupera as notícias e também o estado das fontes (falhas seguidas) e o rodízio de buscas.
+ */
 function semearDoJson(db) {
-  const arq = path.join(DIR_WEB_API, 'noticias.json');
-  if (db.total() > 0 || !fs.existsSync(arq)) return 0;
+  if (db.total() > 0) return 0;
+  const lista = [];
+  for (const nome of ['noticias.json', 'antigas.json']) {
+    const dados = lerJsonSeExistir(nome);
+    if (dados && Array.isArray(dados.noticias)) lista.push(...dados.noticias);
+  }
+  let n = 0;
   try {
-    const dados = JSON.parse(fs.readFileSync(arq, 'utf8'));
-    let n = 0;
     db.transacao(() => {
-      for (const x of dados.noticias || []) {
+      for (const x of lista) {
+        if (naoEhMateria(x.url, x.titulo)) continue;
         const r = db.inserirNoticia({
           id: x.id, url: x.url, titulo: x.titulo, titulo_chave: chaveTitulo(x.titulo), resumo: x.resumo || '', imagem: x.imagem || '',
           fonte_id: x.fonte_id || '', fonte_nome: x.fonte || '', via_gnews: x.via_gnews ? 1 : 0, publicado_em: x.publicado_em, coletado_em: x.coletado_em || agoraIso(),
           regioes: JSON.stringify(x.regioes || []), bairros: JSON.stringify(x.bairros || []),
           assuntos: JSON.stringify(x.assuntos && x.assuntos.length ? x.assuntos : classificarAssuntos({ titulo: x.titulo, resumo: x.resumo })),
           pauta: (x.pauta !== undefined ? x.pauta : avaliarPauta({ titulo: x.titulo, resumo: x.resumo }, (x.bairros || []).length > 0, (x.bairros || []).length > 0 || (x.regioes || []).length > 0).pauta) ? 1 : 0,
-          ...agendaSemente(x), geral: x.geral ? 1 : 0,
+          ...agendaSemente(x), geral: x.geral ? 1 : 0, imagem_tentada: x.imagem || x.imagem_tentada ? 1 : 0,
         });
         if (r !== 'duplicada') n++;
       }
     });
-    return n;
   } catch (e) {
     console.warn('não consegui semear do JSON anterior:', e.message);
-    return 0;
   }
+  // estado entre coletas: sem isso, no GitHub Actions as falhas seguidas e o rodízio de bairros zeravam a cada rodada
+  const status = lerJsonSeExistir('status.json');
+  if (status) {
+    for (const f of status.fontes || []) {
+      if (db.statusFonte(f.fonte_id)) continue;
+      db.salvarStatus({
+        fonte_id: f.fonte_id, nome: f.nome || f.fonte_id, tipo: f.tipo || '', ultimo_ok: f.ultimo_ok || null, ultimo_erro: f.ultimo_erro || null,
+        erro: f.erro || null, falhas_seguidas: f.falhas_seguidas || 0, total_itens: f.total_itens || 0, itens_ultima: f.itens_ultima || 0,
+        novos_ultima: f.novos_ultima || 0, ultima_coleta: f.ultima_coleta || null, vazias_seguidas: f.vazias_seguidas || 0,
+      });
+    }
+    for (const [k, v] of Object.entries(status.meta || {})) if (db.meta(k) === null) db.meta(k, v);
+  }
+  return n;
+}
+
+/** Busca a foto de destaque das notícias recentes que chegaram sem imagem no feed. */
+async function completarImagens(db, log) {
+  if (CONFIG.imagensPorColeta <= 0) return 0;
+  const pendentes = db.semImagem(new Date(Date.now() - 3 * 86400e3).toISOString(), CONFIG.imagensPorColeta);
+  if (!pendentes.length) return 0;
+  let ok = 0;
+  await emParalelo(pendentes, 6, async (n) => {
+    const img = await buscarImagem(n.url, { timeoutMs: 10000 });
+    db.salvarImagem(n.id, img);
+    if (img) ok++;
+  });
+  log(`imagens: ${ok} encontradas em ${pendentes.length} notícias sem foto`);
+  return ok;
 }
 
 function exportar(db, bairrosCfg, fontesCfg) {
   fs.mkdirSync(DIR_WEB_API, { recursive: true });
   const desde = new Date(Date.now() - CONFIG.exportDias * 86400000).toISOString();
-  const noticias = db.recentes(desde, CONFIG.exportMax).map((n) => ({
-    id: n.id, url: n.url, titulo: n.titulo, resumo: n.resumo ? n.resumo.slice(0, 240) : '', imagem: n.imagem || '',
-    fonte: n.fonte_nome, fonte_id: n.fonte_id, via_gnews: n.via_gnews, publicado_em: n.publicado_em, coletado_em: n.coletado_em,
-    regioes: n.regioes, bairros: n.bairros,
-    assuntos: n.assuntos && n.assuntos.length ? n.assuntos : classificarAssuntos({ titulo: n.titulo, resumo: n.resumo }),
-    pauta: n.pauta,
-    agenda: n.agenda || '',
-    agenda_temas: n.agenda_temas || [],
-    geral: n.geral,
-  }));
+  const noticias = db.recentes(desde, CONFIG.exportMax).filter((n) => !naoEhMateria(n.url, n.titulo)).map((n) => {
+    const x = {
+      id: n.id, url: n.url, titulo: n.titulo, resumo: n.resumo ? n.resumo.slice(0, 240) : '', imagem: n.imagem || '',
+      fonte: n.fonte_nome, fonte_id: n.fonte_id, via_gnews: n.via_gnews, publicado_em: n.publicado_em, coletado_em: n.coletado_em,
+      regioes: n.regioes, bairros: n.bairros,
+      assuntos: n.assuntos && n.assuntos.length ? n.assuntos : classificarAssuntos({ titulo: n.titulo, resumo: n.resumo }),
+      pauta: n.pauta,
+      agenda: n.agenda || '',
+      agenda_temas: n.agenda_temas || [],
+      geral: n.geral,
+    };
+    if (!x.imagem && n.imagem_tentada) x.imagem_tentada = 1;
+    return x;
+  });
+  // o mesmo fato em vários veículos: todos ganham o mesmo "grupo" (o app mostra num cartão só, com todas as versões)
+  const grupos = agrupar(noticias);
+  for (const n of noticias) { const g = grupos.get(n.id); if (g) n.grupo = g; }
   const contagem = { regioes: {}, bairros: {}, assuntos: {}, agenda: {}, agenda_temas: {}, geral: 0, pautas: 0 };
   for (const n of noticias) {
     if (n.pauta) contagem.pautas++;
@@ -277,15 +350,26 @@ function exportar(db, bairrosCfg, fontesCfg) {
     if (n.geral) contagem.geral++;
   }
   const geradoEm = agoraIso();
-  fs.writeFileSync(path.join(DIR_WEB_API, 'noticias.json'), JSON.stringify({ gerado_em: geradoEm, dias: CONFIG.exportDias, total: noticias.length, contagem, noticias }));
-  fs.writeFileSync(path.join(DIR_WEB_API, 'bairros.json'), JSON.stringify({ gerado_em: geradoEm, ...resumoConfig(bairrosCfg), assuntos: listaAssuntos(), agenda: listaTiposAgenda(), agenda_temas: listaTemasAgenda() }));
+  const corte = new Date(Date.now() - CONFIG.recentesHoras * 3600e3).toISOString();
+  const recentes = noticias.filter((n) => n.publicado_em >= corte);
+  const antigas = noticias.filter((n) => n.publicado_em < corte);
+  // noticias.json: só os últimos 3 dias (o período que o app mostra ao abrir). antigas.json: o resto, sob demanda.
+  fs.writeFileSync(path.join(DIR_WEB_API, 'noticias.json'), JSON.stringify({
+    gerado_em: geradoEm, dias: CONFIG.exportDias, horas: CONFIG.recentesHoras, total: noticias.length, total_antigas: antigas.length,
+    grupos: new Set(grupos.values()).size, contagem, noticias: recentes,
+  }));
+  fs.writeFileSync(path.join(DIR_WEB_API, 'antigas.json'), JSON.stringify({ gerado_em: geradoEm, noticias: antigas }));
+  const cfgResumo = resumoConfig(bairrosCfg);
+  fs.writeFileSync(path.join(DIR_WEB_API, 'resumo.json'), JSON.stringify(montarResumo(noticias, cfgResumo)));
+  fs.writeFileSync(path.join(DIR_WEB_API, 'bairros.json'), JSON.stringify({ gerado_em: geradoEm, ...cfgResumo, assuntos: listaAssuntos(), agenda: listaTiposAgenda(), agenda_temas: listaTemasAgenda() }));
   const fontesInfo = {};
   for (const f of fontesCfg.fontes) fontesInfo[f.id] = { site: f.site || '', escopo: f.escopo, tipo: f.tipo };
   fs.writeFileSync(path.join(DIR_WEB_API, 'status.json'), JSON.stringify({
     gerado_em: geradoEm, total_no_banco: db.total(), exportadas: noticias.length,
     fontes: db.statusFontes().map((s) => ({ ...s, ...(fontesInfo[s.fonte_id] || {}) })),
+    meta: db.metaTodos(),
   }));
-  return noticias.length;
+  return { total: noticias.length, noticias, cfgResumo };
 }
 
 async function coletarTudo({ log = console.log } = {}) {
@@ -304,9 +388,17 @@ async function coletarTudo({ log = console.log } = {}) {
     const novas = resultados.reduce((s, r) => s + (r.novas || 0), 0);
     const comErro = resultados.filter((r) => r.erro).length;
     await resolverAntigos(db, log);
+    await completarImagens(db, log);
     const removidas = db.limparAntigas(new Date(Date.now() - CONFIG.retencaoDias * 86400000).toISOString());
-    const exportadas = exportar(db, bairrosCfg, fontesCfg);
     db.meta('ultima_coleta', agoraIso());
+    let exp = exportar(db, bairrosCfg, fontesCfg);
+    const token = process.env.TELEGRAM_BOT_TOKEN;
+    if (token) {
+      const cfgTelegram = carregarJsonOpcional('telegram.json');
+      const r = await enviarTelegram({ noticias: exp.noticias, cfgTelegram, cfgBairros: exp.cfgResumo, meta: (k, v) => db.meta(k, v), token, log });
+      if (r.enviadas !== undefined) exp = exportar(db, bairrosCfg, fontesCfg); // grava o estado do Telegram no status.json
+    }
+    const exportadas = exp.total;
     const resumo = { fontes: fontes.length, comErro, novas, removidas, exportadas, total: db.total(), segundos: Math.round((Date.now() - inicio) / 1000) };
     log(`fim: ${novas} novas, ${comErro} fontes com erro, ${exportadas} exportadas, ${resumo.total} no banco (${resumo.segundos}s)`);
     return resumo;
@@ -319,7 +411,7 @@ function soExportar() {
   const db = abrir(CONFIG.dbPath);
   try {
     semearDoJson(db);
-    return exportar(db, carregarJson('bairros.json'), carregarJson('fontes.json'));
+    return exportar(db, carregarJson('bairros.json'), carregarJson('fontes.json')).total;
   } finally {
     db.fechar();
   }

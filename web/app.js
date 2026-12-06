@@ -1,4 +1,5 @@
-/* Floripa por Bairro — interface. Sem dependências. Lê api/noticias.json e api/bairros.json. */
+/* Floripa por Bairro — interface. Sem dependências. Lê api/noticias.json (3 dias), api/antigas.json (sob demanda),
+   api/resumo.json e api/bairros.json. */
 (() => {
   'use strict';
   const $ = (s, el = document) => el.querySelector(s);
@@ -9,9 +10,9 @@
     atualizado: $('#atualizado'), selo: $('#selo-atualizado'), fontesOk: $('#fontes-ok'), btnAtualizar: $('#btn-atualizar'), btnFontes: $('#btn-fontes'),
     dlg: $('#dlg-fontes'), fecharFontes: $('#fechar-fontes'), listaFontes: $('#lista-fontes'), tpl: $('#tpl-card'),
     puxar: $('#puxar'), puxarTexto: $('.puxar-texto'), avisoVersao: $('#aviso-versao'), btnVersao: $('#btn-versao'), toast: $('#toast'), versao: $('#versao'),
-    toastTexto: $('#toast-texto'), toastAcao: $('#toast-acao'), btnArquivadas: $('#btn-arquivadas'), btnLerDepois: $('#btn-lerdepois'), btnLote: $('#btn-lote'), barraLote: $('#barra-lote'), barraLoteBotoes: $('#barra-lote-botoes'), btnPautas: $('#btn-pautas'), btnAgenda: $('#btn-agenda'), subAgenda: $('#sub-agenda'), selFormato: $('#sel-formato'), selTema: $('#sel-tema'),
+    toastTexto: $('#toast-texto'), toastAcao: $('#toast-acao'), btnArquivadas: $('#btn-arquivadas'), btnLerDepois: $('#btn-lerdepois'), btnLote: $('#btn-lote'), barraLote: $('#barra-lote'), barraLoteBotoes: $('#barra-lote-botoes'), btnPautas: $('#btn-pautas'), btnResumo: $('#btn-resumo'), dlgResumo: $('#dlg-resumo'), resumoCorpo: $('#resumo-corpo'), fecharResumo: $('#fechar-resumo'), copiarResumo: $('#copiar-resumo'), btnAgenda: $('#btn-agenda'), subAgenda: $('#sub-agenda'), selFormato: $('#sel-formato'), selTema: $('#sel-tema'),
   };
-  const APP_VERSAO = '1.22';
+  const APP_VERSAO = '1.23';
   const PAGINA = 40;
   // Botão "Gerar carrossel": abre o WhatsApp do @Orbis com o pedido já escrito (padrão Maicon Combat)
   const CARROSSEL_WHATSAPP = '5548996102910'; // +55 48 99610-2910
@@ -94,7 +95,19 @@
   const arquivadas = listaLocal('fpb-arquivadas');
   const lerDepois = listaLocal('fpb-ler-depois');
   const lote = listaLocal('fpb-lote-carrossel');
-  const estaArquivada = (n) => arquivadas.tem(n);
+  // ---------- grupos: o mesmo fato em vários veículos ----------
+  // Cada versão continua sendo uma notícia; as do mesmo grupo aparecem juntas num cartão só.
+  const membrosGrupo = new Map(); // grupo -> [notícias]
+  function montarGrupos() {
+    membrosGrupo.clear();
+    for (const n of dados.noticias) if (n.grupo) { if (!membrosGrupo.has(n.grupo)) membrosGrupo.set(n.grupo, []); membrosGrupo.get(n.grupo).push(n); }
+  }
+  const membros = (n) => (n.grupo && membrosGrupo.get(n.grupo)) || [n];
+  const chaveGrupo = (n) => n.grupo || n.id;
+  // arquivar, ler depois e lote valem para o grupo inteiro
+  const noGrupo = (lista, n) => membros(n).some((x) => lista.tem(x));
+  const tirarDoGrupo = (lista, n) => { for (const x of membros(n)) lista.remover(x); };
+  const estaArquivada = (n) => noGrupo(arquivadas, n);
 
   // ---------- estado na URL (#/regiao/bairro?q=) ----------
   function lerHash() {
@@ -132,15 +145,30 @@
   // ---------- filtragem ----------
   function naVisao(n) {
     if (estado.visao === 'arquivadas') return estaArquivada(n);
-    if (estado.visao === 'lote') return lote.tem(n) && !estaArquivada(n);
-    if (estado.visao === 'lerdepois') return lerDepois.tem(n) && !estaArquivada(n) && !lote.tem(n);
-    return !estaArquivada(n) && !lerDepois.tem(n) && !lote.tem(n); // separada (ler depois / lote) sai da lista principal
+    if (estado.visao === 'lote') return noGrupo(lote, n) && !estaArquivada(n);
+    if (estado.visao === 'lerdepois') return noGrupo(lerDepois, n) && !estaArquivada(n) && !noGrupo(lote, n);
+    return !estaArquivada(n) && !noGrupo(lerDepois, n) && !noGrupo(lote, n); // separada (ler depois / lote) sai da lista principal
   }
   function itensDoLote() {
-    return dados.noticias.filter((n) => lote.tem(n) && !estaArquivada(n)).sort((a, b) => lote.quando(a) - lote.quando(b));
+    return agruparLista(dados.noticias.filter((n) => lote.tem(n) && !estaArquivada(n)).sort((a, b) => lote.quando(a) - lote.quando(b)));
+  }
+  /** Junta as versões do mesmo fato: fica uma por grupo (a primeira da lista), com as outras em `versoes`. */
+  function agruparLista(lista) {
+    const vistos = new Set(); const saida = [];
+    for (const n of lista) {
+      const k = chaveGrupo(n);
+      if (vistos.has(k)) continue;
+      vistos.add(k);
+      n.versoes = membros(n).filter((x) => x !== n).sort((a, b) => (a.publicado_em || '').localeCompare(b.publicado_em || ''));
+      saida.push(n);
+    }
+    return saida;
   }
   function filtrar() {
     if (estado.visao === 'lote') return itensDoLote(); // o lote ignora filtros: mostra (e envia) tudo o que foi separado
+    return agruparLista(filtrarSoltas());
+  }
+  function filtrarSoltas() {
     const limite = estado.horas ? Date.now() - estado.horas * 3600e3 : 0;
     const q = norm(estado.q.trim());
     const termosBairro = q ? [...mapaBairro.values()].filter((b) => norm(b.nome).includes(q)).map((b) => b.id) : [];
@@ -167,28 +195,32 @@
     const limite = estado.horas ? Date.now() - estado.horas * 3600e3 : 0;
     const q = norm(estado.q.trim());
     const c = { regioes: {}, bairros: {}, assuntos: {}, total: 0, geral: 0, noLugar: 0, pautas: 0, agenda: 0, formatos: {}, temas: {} };
+    // conta cada fato uma vez só, mesmo que vários veículos tenham noticiado
+    const vistos = new Set();
+    const primeira = (balde, n) => { const k = `${balde}|${chaveGrupo(n)}`; if (vistos.has(k)) return false; vistos.add(k); return true; };
+    const somar = (obj, chave, n) => { if (primeira(`${obj === c.regioes ? 'r' : obj === c.bairros ? 'b' : obj === c.assuntos ? 'a' : obj === c.formatos ? 'f' : 't'}:${chave}`, n)) obj[chave] = (obj[chave] || 0) + 1; };
     for (const n of dados.noticias) {
       if (!naVisao(n)) continue;
       if (limite && new Date(n.publicado_em).getTime() < limite) continue;
       if (q && !norm(`${n.titulo} ${n.resumo} ${n.fonte}`).includes(q)) continue;
       const noLugar = estado.bairro ? n.bairros.includes(estado.bairro) : estado.regiao !== 'todas' ? n.regioes.includes(estado.regiao) : (estado.incluirGeral || !n.geral);
       const noAssunto = !estado.assunto || n.assuntos.includes(estado.assunto);
-      if (noLugar && noAssunto && n.pauta && (!estado.agenda || n.agenda)) c.pautas++;
-      if (noLugar && noAssunto && n.agenda && (!estado.pauta || n.pauta)) c.agenda++;
+      if (noLugar && noAssunto && n.pauta && (!estado.agenda || n.agenda) && primeira('pautas', n)) c.pautas++;
+      if (noLugar && noAssunto && n.agenda && (!estado.pauta || n.pauta) && primeira('agenda', n)) c.agenda++;
       if (estado.pauta && !n.pauta) continue;
       if (estado.agenda && !n.agenda) continue;
       if (estado.agenda && noLugar && noAssunto) {
-        if (!estado.tema || n.agenda_temas.includes(estado.tema)) c.formatos[n.agenda] = (c.formatos[n.agenda] || 0) + 1;
-        if (!estado.formato || n.agenda === estado.formato) for (const t of n.agenda_temas) c.temas[t] = (c.temas[t] || 0) + 1;
+        if (!estado.tema || n.agenda_temas.includes(estado.tema)) somar(c.formatos, n.agenda, n);
+        if (!estado.formato || n.agenda === estado.formato) for (const t of n.agenda_temas) somar(c.temas, t, n);
       }
       if (estado.agenda && estado.formato && n.agenda !== estado.formato) continue;
       if (estado.agenda && estado.tema && !n.agenda_temas.includes(estado.tema)) continue;
-      if (noLugar) { c.noLugar++; for (const a of n.assuntos) c.assuntos[a] = (c.assuntos[a] || 0) + 1; }
+      if (noLugar) { if (primeira('noLugar', n)) c.noLugar++; for (const a of n.assuntos) somar(c.assuntos, a, n); }
       if (estado.assunto && !n.assuntos.includes(estado.assunto)) continue;
-      c.total++;
-      if (n.geral) c.geral++;
-      for (const r of n.regioes) c.regioes[r] = (c.regioes[r] || 0) + 1;
-      for (const b of n.bairros) c.bairros[b] = (c.bairros[b] || 0) + 1;
+      if (primeira('total', n)) c.total++;
+      if (n.geral && primeira('geral', n)) c.geral++;
+      for (const r of n.regioes) somar(c.regioes, r, n);
+      for (const b of n.bairros) somar(c.bairros, b, n);
     }
     return c;
   }
@@ -352,12 +384,12 @@
     const btArquivar = $('.arquivar', frag);
     const btLerDepois = $('.lerdepois', frag);
     // O que cada lado do arrasto faz depende da lista que está aberta
-    const acaoArquivar = { rotulo: 'Arquivar', cor: '#ef4444', executar: () => { arquivadas.adicionar(n); toast('Notícia arquivada', 4000, { rotulo: 'Desfazer', ao: () => { arquivadas.remover(n); render(); } }); } };
-    const acaoRestaurar = { rotulo: 'Restaurar', cor: '#10b981', executar: () => { arquivadas.remover(n); toast('Notícia restaurada'); } };
+    const acaoArquivar = { rotulo: 'Arquivar', cor: '#ef4444', executar: () => { arquivadas.adicionar(n); toast('Notícia arquivada', 4000, { rotulo: 'Desfazer', ao: () => { tirarDoGrupo(arquivadas, n); render(); } }); } };
+    const acaoRestaurar = { rotulo: 'Restaurar', cor: '#10b981', executar: () => { tirarDoGrupo(arquivadas, n); toast('Notícia restaurada'); } };
     const acaoSalvar = { rotulo: 'Ler depois', cor: '#0b5fff', executar: () => { lerDepois.adicionar(n); toast('Guardada em Ler depois', 4000, { rotulo: 'Desfazer', ao: () => { lerDepois.remover(n); render(); } }); } };
-    const acaoRemover = { rotulo: 'Devolver', cor: '#64748b', executar: () => { lerDepois.remover(n); toast('Devolvida à lista principal', 4000, { rotulo: 'Desfazer', ao: () => { lerDepois.adicionar(n); render(); } }); } };
+    const acaoRemover = { rotulo: 'Devolver', cor: '#64748b', executar: () => { tirarDoGrupo(lerDepois, n); toast('Devolvida à lista principal', 4000, { rotulo: 'Desfazer', ao: () => { lerDepois.adicionar(n); render(); } }); } };
     const acaoLote = { rotulo: 'Carrossel em Lote', cor: '#ca8a04', executar: () => { lote.adicionar(n); toast('Separada para o Carrossel em Lote', 4000, { rotulo: 'Desfazer', ao: () => { lote.remover(n); render(); } }); } };
-    const acaoTirarLote = { rotulo: 'Tirar do Carrossel em Lote', cor: '#64748b', executar: () => { lote.remover(n); toast('Devolvida à lista principal', 4000, { rotulo: 'Desfazer', ao: () => { lote.adicionar(n); render(); } }); } };
+    const acaoTirarLote = { rotulo: 'Tirar do Carrossel em Lote', cor: '#64748b', executar: () => { tirarDoGrupo(lote, n); toast('Devolvida à lista principal', 4000, { rotulo: 'Desfazer', ao: () => { lote.adicionar(n); render(); } }); } };
     let esquerda = null, direita = null;
     if (estado.visao === 'lote') { esquerda = acaoArquivar; direita = acaoTirarLote; }
     else if (estado.visao === 'arquivadas') { direita = acaoRestaurar; }
@@ -424,7 +456,9 @@
         try { await navigator.share({ title: n.titulo, text: `${n.titulo} (${n.fonte})`, url: n.url }); } catch { /* cancelado */ }
       };
     }
-    if (n.imagem) { const w = $('.card-img', frag); w.hidden = false; const img = $('img', w); img.src = n.imagem; img.onerror = () => { w.hidden = true; }; }
+    const imagem = n.imagem || (n.versoes || []).map((v) => v.imagem).find(Boolean);
+    if (imagem) { const w = $('.card-img', frag); w.hidden = false; const img = $('img', w); img.src = imagem; img.onerror = () => { w.hidden = true; }; }
+    if (n.versoes && n.versoes.length) renderVersoes($('.card-versoes', frag), n);
     $('.fonte', frag).textContent = n.fonte || 'Fonte';
     const t = $('time', frag); t.dateTime = n.publicado_em; t.textContent = tempoRelativo(n.publicado_em);
     t.title = new Date(n.publicado_em).toLocaleString('pt-BR');
@@ -455,6 +489,37 @@
       tags.appendChild(s);
     }
     return frag;
+  }
+  /** Lista das outras versões do mesmo fato (cada veículo pode trazer uma informação diferente). */
+  function renderVersoes(caixa, n) {
+    const vs = n.versoes;
+    const veiculos = [...new Set(vs.map((v) => v.fonte).filter((f) => f && f !== n.fonte))];
+    caixa.hidden = false;
+    const det = document.createElement('details');
+    const sum = document.createElement('summary');
+    const nomes = veiculos.slice(0, 3).join(', ') + (veiculos.length > 3 ? ` e mais ${veiculos.length - 3}` : '');
+    sum.innerHTML = `<span class="versoes-n">+${vs.length}</span> <span>${vs.length === 1 ? 'outra versão' : 'outras versões'} desta notícia${nomes ? `: <b></b>` : ''}</span>`;
+    if (nomes) $('b', sum).textContent = nomes;
+    det.appendChild(sum);
+    const lista = document.createElement('ul');
+    for (const v of vs) {
+      const li = document.createElement('li');
+      const a = document.createElement('a'); a.href = v.url; a.target = '_blank'; a.rel = 'noopener';
+      const meta = document.createElement('span'); meta.className = 'versao-meta';
+      meta.textContent = `${v.fonte || 'Fonte'} · ${tempoRelativo(v.publicado_em)}`;
+      const tit = document.createElement('span'); tit.className = 'versao-titulo'; tit.appendChild(destacar(v.titulo, estado.q.trim()));
+      a.append(meta, tit);
+      if (v.resumo && norm(v.resumo) !== norm(v.titulo)) { const r = document.createElement('span'); r.className = 'versao-resumo'; r.textContent = v.resumo; a.appendChild(r); }
+      li.appendChild(a);
+      const cp = document.createElement('button'); cp.type = 'button'; cp.className = 'versao-copiar'; cp.title = 'Copiar link desta versão'; cp.textContent = '🔗';
+      cp.onclick = async (e) => { e.preventDefault(); e.stopPropagation(); toast((await copiarTexto(v.url)) ? `Link do ${v.fonte || 'veículo'} copiado` : 'Não consegui copiar'); };
+      li.appendChild(cp);
+      lista.appendChild(li);
+    }
+    det.appendChild(lista);
+    // abrir as versões não deve disparar o arrasto do cartão
+    det.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+    caixa.appendChild(det);
   }
   function cabecalhoGrupo(texto, cor, aoClicar, n) {
     const h = document.createElement('div'); h.className = 'dia' + (aoClicar ? ' grupo-bairro' : '');
@@ -566,18 +631,19 @@
   }
   function render() {
     gravarHash();
+    if (precisaAntigas()) garantirAntigas();
     const c = contar();
     renderRegioes(c);
     renderSeletores(c);
     el.btnArquivadas.classList.toggle('ativo', estado.visao === 'arquivadas');
-    $('.n', el.btnArquivadas).textContent = dados.noticias.filter(estaArquivada).length;
+    $('.n', el.btnArquivadas).textContent = new Set(dados.noticias.filter(estaArquivada).map(chaveGrupo)).size;
     const doLote = itensDoLote();
     el.btnLote.classList.toggle('ativo', estado.visao === 'lote');
     $('.n', el.btnLote).textContent = doLote.length;
     el.barraLote.hidden = estado.visao !== 'lote' || !doLote.length;
     if (estado.visao === 'lote' && doLote.length) renderBarraLote(doLote);
     el.btnLerDepois.classList.toggle('ativo', estado.visao === 'lerdepois');
-    $('.n', el.btnLerDepois).textContent = dados.noticias.filter((n) => lerDepois.tem(n) && !estaArquivada(n)).length;
+    $('.n', el.btnLerDepois).textContent = new Set(dados.noticias.filter((n) => noGrupo(lerDepois, n) && !estaArquivada(n)).map(chaveGrupo)).size;
     el.btnPautas.classList.toggle('ativo', estado.pauta);
     $('.n', el.btnPautas).textContent = c.pautas;
     el.btnAgenda.classList.toggle('ativo', estado.agenda);
@@ -591,6 +657,7 @@
     const onde = estado.bairro ? mapaBairro.get(estado.bairro)?.nome : estado.regiao === 'todas' ? 'Florianópolis' : mapaRegiao.get(estado.regiao)?.nome;
     const assuntoNome = estado.assunto ? mapaAssunto.get(estado.assunto)?.nome : '';
     el.contagem.textContent = `${itens.length} ${itens.length === 1 ? 'notícia' : 'notícias'}${estado.visao === 'arquivadas' ? (itens.length === 1 ? ' arquivada' : ' arquivadas') : estado.visao === 'lerdepois' ? ' para ler depois' : estado.visao === 'lote' ? ' no Carrossel em Lote' : ''}${estado.visao === 'lote' ? '' : ` · ${onde}`}${estado.pauta ? ' · Pautas da comunidade' : ''}${estado.agenda ? ' · Cursos e eventos' : ''}${estado.agenda && estado.formato ? ` · ${mapaAgenda.get(estado.formato)?.nome}` : ''}${estado.agenda && estado.tema ? ` · ${mapaTema.get(estado.tema)?.nome}` : ''}${assuntoNome ? ` · ${assuntoNome}` : ''}${estado.q ? ` · “${estado.q}”` : ''}`;
+    if (carregandoAntigas) el.contagem.textContent += ' · carregando as mais antigas…';
     renderLista(itens);
   }
   let toastTimer;
@@ -639,11 +706,82 @@
     }
   }
 
+  // ---------- resumo do dia ----------
+  let resumo = null;
+  function textoDoResumo(r) {
+    const data = new Date(r.gerado_em).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+    const linha = (x) => {
+      const onde = x.bairros.map((b) => mapaBairro.get(b)?.nome).filter(Boolean).slice(0, 2).join(', ');
+      const mais = x.veiculos.length > 1 ? ` (+${x.veiculos.length - 1} veículos)` : '';
+      return `• ${x.titulo}${onde ? ` — ${onde}` : ''}${mais}\n  ${x.url}`;
+    };
+    const partes = [`📰 *Resumo do dia em Floripa · ${data}*`, ''];
+    if (r.destaques.length) { partes.push('*🔥 Destaques*'); r.destaques.slice(0, 5).forEach((x) => partes.push(linha(x))); partes.push(''); }
+    for (const g of r.regioes) { if (!g.itens.length) continue; partes.push(`*📍 ${g.nome}*`); g.itens.slice(0, 3).forEach((x) => partes.push(linha(x))); partes.push(''); }
+    return partes.join('\n').trim();
+  }
+  function itemResumo(x) {
+    const a = document.createElement('a'); a.className = 'resumo-item'; a.href = x.url; a.target = '_blank'; a.rel = 'noopener';
+    if (x.imagem) { const img = document.createElement('img'); img.src = x.imagem; img.alt = ''; img.loading = 'lazy'; img.onerror = () => img.remove(); a.appendChild(img); }
+    const corpo = document.createElement('div');
+    const t = document.createElement('strong'); t.textContent = x.titulo;
+    const onde = x.bairros.map((b) => mapaBairro.get(b)?.nome).filter(Boolean).slice(0, 2).join(', ');
+    const m = document.createElement('small');
+    m.textContent = [x.fonte, x.veiculos.length > 1 ? `+${x.veiculos.length - 1} veículos` : '', onde, tempoRelativo(x.publicado_em)].filter(Boolean).join(' · ');
+    corpo.append(t, m); a.appendChild(corpo);
+    return a;
+  }
+  async function abrirResumo() {
+    el.resumoCorpo.innerHTML = '<p class="painel-nota">Carregando…</p>';
+    el.dlgResumo.showModal();
+    try { resumo = await carregarJson('api/resumo.json'); } catch { el.resumoCorpo.innerHTML = '<p class="painel-nota">O resumo ainda não foi gerado. Ele sai na próxima coleta.</p>'; return; }
+    el.resumoCorpo.innerHTML = '';
+    const nota = document.createElement('p'); nota.className = 'painel-nota';
+    nota.textContent = `${resumo.total} ${resumo.total === 1 ? 'fato' : 'fatos'} nas últimas ${resumo.horas} horas. No topo, o que mais veículos noticiaram.`;
+    el.resumoCorpo.appendChild(nota);
+    const secao = (titulo, itens, cor) => {
+      if (!itens.length) return;
+      el.resumoCorpo.appendChild(cabecalhoGrupo(titulo, cor));
+      for (const x of itens) el.resumoCorpo.appendChild(itemResumo(x));
+    };
+    secao('🔥 Destaques', resumo.destaques);
+    for (const g of resumo.regioes) secao(g.nome, g.itens, g.cor);
+    if (!resumo.total) el.resumoCorpo.insertAdjacentHTML('beforeend', '<p class="painel-nota">Nenhuma notícia nas últimas 24 horas.</p>');
+  }
+  el.btnResumo.addEventListener('click', abrirResumo);
+  el.fecharResumo.addEventListener('click', () => el.dlgResumo.close());
+  el.dlgResumo.addEventListener('click', (e) => { if (e.target === el.dlgResumo) el.dlgResumo.close(); });
+  el.copiarResumo.addEventListener('click', async () => {
+    if (!resumo) return;
+    toast((await copiarTexto(textoDoResumo(resumo))) ? 'Resumo copiado. Cole no WhatsApp, Telegram ou Instagram' : 'Não consegui copiar; tente de novo', 4000);
+  });
+
   // ---------- carregamento ----------
   async function carregarJson(url) {
     const r = await fetch(`${url}?_=${Date.now()}`, { cache: 'no-store' });
     if (!r.ok) throw new Error(`HTTP ${r.status} em ${url}`);
     return r.json();
+  }
+  // Notícias de mais de 3 dias ficam em antigas.json e só são baixadas quando precisa (período maior,
+  // Arquivadas, Ler depois, Lote): o app abre bem mais rápido, principalmente no 4G.
+  const preparar = (x) => ({ ...x, regioes: x.regioes || [], bairros: x.bairros || [], assuntos: x.assuntos || [], pauta: !!x.pauta, agenda: x.agenda || '', agenda_temas: x.agenda_temas || [] });
+  const ordenar = (lista) => lista.sort((x, y) => (y.publicado_em || '').localeCompare(x.publicado_em || ''));
+  let recentes = [];
+  let antigas = null; let carregandoAntigas = null;
+  const horasRecentes = () => dados.horas || 72;
+  const precisaAntigas = () => estado.visao !== 'normal' || !estado.horas || estado.horas > horasRecentes();
+  function garantirAntigas() {
+    if (antigas || carregandoAntigas || !dados.total_antigas) return carregandoAntigas;
+    el.contagem.textContent = 'Carregando notícias mais antigas…';
+    carregandoAntigas = carregarJson('api/antigas.json')
+      .then((a) => { antigas = (a.noticias || []).map(preparar); })
+      .catch(() => { antigas = []; toast('Não consegui carregar as notícias mais antigas'); })
+      .finally(() => {
+        carregandoAntigas = null;
+        dados.noticias = ordenar(recentes.concat(antigas || []));
+        montarGrupos(); render();
+      });
+    return carregandoAntigas;
   }
   async function carregar() {
     el.btnAtualizar.classList.add('girando');
@@ -654,13 +792,17 @@
         carregarJson('api/status.json').catch(() => null),
       ]);
       cfg = b; dados = n; status = s;
+      const tinhaAntigas = !!antigas; antigas = null;
       mapaRegiao.clear(); mapaBairro.clear(); mapaAssunto.clear();
       for (const r of cfg.regioes || []) { mapaRegiao.set(r.id, r); for (const bb of r.bairros) mapaBairro.set(bb.id, { ...bb, regiao: r.id }); }
       for (const a of cfg.assuntos || []) mapaAssunto.set(a.id, a);
       mapaAgenda.clear(); for (const a of cfg.agenda || []) mapaAgenda.set(a.id, a);
       mapaTema.clear(); for (const a of cfg.agenda_temas || []) mapaTema.set(a.id, a);
-      dados.noticias = (dados.noticias || []).map((x) => ({ ...x, regioes: x.regioes || [], bairros: x.bairros || [], assuntos: x.assuntos || [], pauta: !!x.pauta, agenda: x.agenda || '', agenda_temas: x.agenda_temas || [] })).sort((x, y) => (y.publicado_em || '').localeCompare(x.publicado_em || ''));
+      recentes = (dados.noticias || []).map(preparar);
+      dados.noticias = ordenar([...recentes]);
+      montarGrupos();
       lerHash();
+      if (tinhaAntigas) garantirAntigas();
       sincronizarControles();
       render();
       renderRodape();

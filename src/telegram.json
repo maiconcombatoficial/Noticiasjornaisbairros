@@ -1,0 +1,14 @@
+{
+  "_comentario": "Canais do Telegram que recebem as notícias novas sozinhos. Para ligar: crie um bot com o @BotFather, adicione o bot como administrador do canal, salve o token do bot no GitHub (Settings → Secrets and variables → Actions → New repository secret, nome TELEGRAM_BOT_TOKEN) e troque 'ativo' para true. 'chat' é o @ do canal público (ex.: @transitofloripa) ou o id numérico de um canal privado. Filtro vazio = todas as notícias. regioes: norte, sul, centro, continente, leste. bairros e assuntos: ids de src/bairros.json e src/assuntos.json (ex.: campeche, transito). 'pautas': true = só pautas da comunidade. 'resumo_diario': manda o Resumo do dia a partir de 'hora_resumo' (horário de Brasília).",
+  "canais": [
+    {
+      "nome": "Exemplo: trânsito em Floripa",
+      "chat": "@seu_canal_aqui",
+      "ativo": false,
+      "filtro": { "regioes": [], "bairros": [], "assuntos": ["transito"], "pautas": false },
+      "resumo_diario": false,
+      "hora_resumo": 7,
+      "max_por_coleta": 10
+    }
+  ]
+}

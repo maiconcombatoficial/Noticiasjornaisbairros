@@ -26,10 +26,23 @@ portais (RSS) + Google Notícias (RSS de busca)  →  coletor  →  classificado
    Notícias de Florianópolis sem bairro identificado ficam como "gerais de Floripa"; notícias de outras cidades são descartadas.
    Links do Google Notícias (`news.google.com/rss/articles/...`) são resolvidos para o endereço real do portal
    antes de salvar (`src/gnews.js`); se não der, o link do Google é mantido. Desligue com `RESOLVER_GNEWS=false`.
-3. **Deduplicação**: mesma URL ou mesmo título vindo de dois caminhos (feed direto + Google Notícias) vira uma notícia só,
-   preferindo o link direto do portal.
-4. **App** (`web/`): lê `web/api/noticias.json` e filtra tudo no navegador. Abas por região, chips por bairro com contagem,
+3. **Deduplicação**: a mesma URL, ou o mesmo título no mesmo veículo (feed direto + Google Notícias), vira uma notícia só,
+   preferindo o link direto do portal. Páginas de etiqueta/categoria dos portais ("Tag: …", `/tag/`, `/categoria/`) são descartadas.
+4. **Agrupamento** (`src/agrupar.js`): o mesmo fato noticiado por vários veículos **não é descartado**: cada versão continua
+   no app, e todas ganham o mesmo `grupo`. O app mostra o grupo num cartão só, com "+N outras versões desta notícia"
+   para abrir e ler cada uma (um jornal pode trazer uma informação que o outro não tem). Critério: títulos com muitas
+   palavras em comum, publicados com até 36 h de diferença. Arquivar, Ler depois e Lote valem para o grupo inteiro.
+5. **Imagens** (`src/imagens.js`): notícias que chegam sem foto no feed ganham a imagem de destaque da própria página
+   da matéria (`og:image`), até 60 por coleta (`IMAGENS_POR_COLETA`).
+6. **App** (`web/`): lê `web/api/noticias.json` (só os últimos 3 dias, para abrir rápido) e baixa `antigas.json` apenas
+   quando você escolhe 7 dias/Tudo ou abre Arquivadas, Ler depois ou Lote. Abas por região, chips por bairro com contagem,
    busca, período (24 h / 3 d / 7 d / tudo), agrupamento por dia, modo escuro, funciona offline (service worker).
+
+### Resumo do dia
+
+O botão **🗞️ Resumo do dia** mostra as notícias mais importantes das últimas 24 horas: no topo, o que mais veículos
+noticiaram; depois, os destaques de cada região. **📋 Copiar resumo em texto** copia tudo pronto para colar no
+WhatsApp, Telegram ou Instagram. O resumo é gerado a cada coleta em `web/api/resumo.json` (`src/resumo.js`).
 
 ### Pautas da comunidade
 
@@ -56,7 +69,8 @@ npm run coletar      # uma coleta avulsa (gera web/api/*.json)
 npm test
 ```
 
-Variáveis úteis: `PORT`, `INTERVALO_MIN` (0 desliga a coleta periódica), `DB_PATH`, `RETENCAO_DIAS` (45),
+Variáveis úteis: `PORT`, `INTERVALO_MIN` (0 desliga a coleta periódica), `DB_PATH`, `RETENCAO_DIAS` (45), `IMAGENS_POR_COLETA` (60),
+`GOOGLE_INTERVALO_MS` (1500, intervalo entre pedidos ao Google Notícias), `TELEGRAM_BOT_TOKEN`,
 `EXPORT_DIAS` (10), `GNEWS_BAIRROS=false` (desliga as buscas por bairro), `TOKEN_COLETA` (protege `GET /api/coletar`),
 `FONTES_PATH` / `BAIRROS_PATH` (arquivos de configuração alternativos).
 
@@ -71,6 +85,33 @@ no repositório e publica a pasta `web/` no GitHub Pages.
 2. **Settings → Actions → General → Workflow permissions: Read and write permissions**.
 3. Rode o workflow uma vez em **Actions → "Coletar notícias e publicar no GitHub Pages" → Run workflow**.
 4. O app fica em `https://<usuario>.github.io/Noticiasjornaisbairros/`. No celular, "Adicionar à tela de início" instala como app.
+
+> O agendamento do próprio GitHub atrasa e pula execuções (na prática, 2 a 3 por dia). Para garantir a coleta a cada
+> 30 minutos, use um agendador externo gratuito (ex.: cron-job.org) chamando
+> `POST https://api.github.com/repos/<usuario>/Noticiasjornaisbairros/actions/workflows/coleta.yml/dispatches`
+> com o corpo `{"ref":"main"}` e os cabeçalhos `Authorization: Bearer <token com permissão Actions: Read and write>`,
+> `Accept: application/vnd.github+json` e `User-Agent: cron-job`.
+
+#### Aviso de fonte com problema
+
+Depois de cada coleta, `src/alertas.js` abre uma **issue** no repositório (etiqueta `fonte-com-problema`) para cada
+fonte que falhou em 6 coletas seguidas (~3 h) ou voltou vazia em 12 seguidas (~6 h), com o erro e o que costuma
+resolver. O GitHub manda e-mail ao dono do repositório. A issue fecha sozinha quando a fonte volta a funcionar.
+O estado das fontes (falhas seguidas) e o rodízio de buscas por bairro passam de uma coleta para a outra pelo `status.json`.
+
+#### Canais no Telegram (opcional)
+
+O coletor pode mandar as notícias novas para canais do Telegram, cada um com seu filtro (bairro, região, assunto ou
+só pautas), e também o Resumo do dia uma vez por dia. O mesmo fato em vários veículos vira uma mensagem só.
+
+1. No Telegram, fale com o **@BotFather**, mande `/newbot` e siga os passos. Ele devolve o **token** do bot.
+2. Crie o canal (ex.: "Trânsito Floripa") e adicione o bot como **administrador** com permissão de publicar.
+3. No GitHub: **Settings → Secrets and variables → Actions → New repository secret**, nome `TELEGRAM_BOT_TOKEN`, valor = o token.
+4. Em `src/telegram.json`, preencha `chat` com o @ do canal, o filtro desejado e troque `ativo` para `true`.
+   Pode haver vários canais na lista.
+
+Na primeira coleta o canal só é "ligado" (nada do acumulado é despejado); a partir daí cada coleta manda até
+`max_por_coleta` notícias novas.
 
 ### Opção 2 — servidor próprio / Docker
 

@@ -230,3 +230,34 @@ body.bloqueado > :not(#portao) { display: none !important; }
 .portao-erro { color: #ef4444 !important; font-weight: 600; }
 .portao-caixa.tremer { animation: tremer .3s; }
 @keyframes tremer { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+
+/* versões do mesmo fato em outros veículos */
+.card-versoes { padding: 0 14px 10px; }
+.card-versoes summary { cursor: pointer; font-size: .85rem; color: var(--texto-2); list-style: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--superficie-2); }
+.card-versoes summary::-webkit-details-marker { display: none; }
+.card-versoes summary::after { content: '▾'; margin-left: auto; transition: transform .2s; }
+.card-versoes details[open] summary::after { transform: rotate(180deg); }
+.card-versoes summary b { color: var(--texto); font-weight: 600; }
+.versoes-n { flex: none; font-weight: 700; color: var(--primaria); background: var(--superficie); border-radius: 999px; padding: 1px 8px; font-size: .8rem; }
+.card-versoes ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.card-versoes li { display: flex; align-items: flex-start; gap: 4px; border-left: 3px solid var(--borda); padding-left: 10px; }
+.card-versoes li a { flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 6px 0; min-width: 0; }
+.card-versoes li a:hover .versao-titulo { color: var(--primaria); }
+.versao-meta { font-size: .75rem; color: var(--texto-2); font-weight: 600; }
+.versao-titulo { font-size: .92rem; font-weight: 600; line-height: 1.3; }
+.versao-resumo { font-size: .83rem; color: var(--texto-2); line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.versao-copiar { flex: none; border: 0; background: none; padding: 8px; border-radius: 8px; cursor: pointer; font-size: .9rem; opacity: .7; }
+.versao-copiar:hover { opacity: 1; background: var(--superficie-2); }
+
+/* resumo do dia */
+.btn-resumo { background: var(--primaria); border-color: var(--primaria); color: var(--primaria-texto); }
+#resumo-corpo { padding: 0 18px 18px; display: flex; flex-direction: column; gap: 6px; }
+#resumo-corpo .painel-nota { padding: 6px 0; }
+.resumo-acoes { padding: 10px 18px 0; }
+.resumo-acoes button { border: 1px solid var(--borda); background: var(--superficie-2); color: var(--texto); border-radius: 999px; padding: 7px 14px; font-weight: 600; cursor: pointer; }
+.resumo-item { display: flex; gap: 10px; align-items: flex-start; padding: 8px; border-radius: 10px; border: 1px solid var(--borda); }
+.resumo-item:hover { background: var(--superficie-2); }
+.resumo-item img { width: 72px; height: 54px; object-fit: cover; border-radius: 8px; flex: none; background: var(--superficie-2); }
+.resumo-item div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.resumo-item strong { font-size: .92rem; line-height: 1.3; }
+.resumo-item small { color: var(--texto-2); font-size: .78rem; }
