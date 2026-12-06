@@ -6,12 +6,12 @@
     regioes: $('#regioes'), selBairro: $('#sel-bairro'), selAssunto: $('#sel-assunto'),
     dlgEscolha: $('#dlg-escolha'), escolhaTitulo: $('#escolha-titulo'), escolhaBusca: $('#escolha-busca'), escolhaLista: $('#escolha-lista'), fecharEscolha: $('#fechar-escolha'), lista: $('#lista'), vazio: $('#vazio'), vazioDica: $('#vazio-dica'), mais: $('#mais'),
     busca: $('#busca'), periodo: $('#periodo'), incluirGeral: $('#incluir-geral'), rotuloGeral: $('#rotulo-geral'), contagem: $('#contagem'),
-    atualizado: $('#atualizado'), fontesOk: $('#fontes-ok'), btnAtualizar: $('#btn-atualizar'), btnFontes: $('#btn-fontes'),
+    atualizado: $('#atualizado'), selo: $('#selo-atualizado'), fontesOk: $('#fontes-ok'), btnAtualizar: $('#btn-atualizar'), btnFontes: $('#btn-fontes'),
     dlg: $('#dlg-fontes'), fecharFontes: $('#fechar-fontes'), listaFontes: $('#lista-fontes'), tpl: $('#tpl-card'),
     puxar: $('#puxar'), puxarTexto: $('.puxar-texto'), avisoVersao: $('#aviso-versao'), btnVersao: $('#btn-versao'), toast: $('#toast'), versao: $('#versao'),
     toastTexto: $('#toast-texto'), toastAcao: $('#toast-acao'), btnArquivadas: $('#btn-arquivadas'), btnLerDepois: $('#btn-lerdepois'), btnLote: $('#btn-lote'), barraLote: $('#barra-lote'), barraLoteBotoes: $('#barra-lote-botoes'), btnPautas: $('#btn-pautas'), btnAgenda: $('#btn-agenda'), subAgenda: $('#sub-agenda'), selFormato: $('#sel-formato'), selTema: $('#sel-tema'),
   };
-  const APP_VERSAO = '1.21';
+  const APP_VERSAO = '1.22';
   const PAGINA = 40;
   // Botão "Gerar carrossel": abre o WhatsApp do @Orbis com o pedido já escrito (padrão Maicon Combat)
   const CARROSSEL_WHATSAPP = '5548996102910'; // +55 48 99610-2910
@@ -600,12 +600,25 @@
     if (acao) { el.toastAcao.textContent = acao.rotulo; el.toastAcao.onclick = () => { el.toast.hidden = true; acao.ao(); }; }
     clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.toast.hidden = true; }, ms);
   }
+  // selo no topo: "Atualizado há X" (laranja quando a última coleta passou de 3 horas)
+  function renderSelo() {
+    if (!dados.gerado_em) { el.selo.hidden = true; return; }
+    const d = new Date(dados.gerado_em);
+    const min = Math.max(0, Math.round((Date.now() - d.getTime()) / 60e3));
+    const txt = min < 1 ? 'agora' : min < 60 ? `há ${min} min` : min < 48 * 60 ? `há ${Math.floor(min / 60)} h` : `há ${Math.floor(min / 1440)} dias`;
+    el.selo.textContent = `Atualizado ${txt}`;
+    el.selo.title = `Última coleta: ${d.toLocaleDateString('pt-BR')} às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+    el.selo.classList.toggle('atrasado', min > 180);
+    el.selo.hidden = false;
+  }
+  setInterval(() => { if (!document.hidden) renderSelo(); }, 60e3);
   function renderRodape() {
     el.versao.textContent = `app v${APP_VERSAO}`;
     if (dados.gerado_em) {
       const d = new Date(dados.gerado_em);
       el.atualizado.textContent = `Atualizado ${d.toLocaleDateString('pt-BR')} às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
     }
+    renderSelo();
     if (status && status.fontes) {
       const ok = status.fontes.filter((f) => !f.erro).length;
       el.fontesOk.textContent = `${ok}/${status.fontes.length} fontes respondendo`;
