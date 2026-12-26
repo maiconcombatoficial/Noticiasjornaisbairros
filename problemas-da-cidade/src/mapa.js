@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
-const { validar, STATUS, CATEGORIAS, GRAVIDADES } = require('../web/mapa/logica');
+const { validar, STATUS, CATEGORIAS, GRAVIDADES } = require('../web/logica');
 
 const MAX_FOTO = 3 * 1024 * 1024;
 const MAX_CORPO = Math.ceil(MAX_FOTO * 4 / 3) + 20000;

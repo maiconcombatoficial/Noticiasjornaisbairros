@@ -15,7 +15,7 @@ button[aria-pressed="true"] { border-color: var(--prim); color: var(--prim); }
 .redondo { width: 44px; padding: 0; border-radius: 50%; flex: none; }
 header { display: flex; align-items: center; gap: 8px; padding: calc(6px + env(safe-area-inset-top)) 10px 6px; background: var(--sup); }
 header h1 { font-size: 1.1rem; margin: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.voltar { font-size: 1.9rem; line-height: 44px; width: 32px; text-align: center; color: inherit; text-decoration: none; }
+header img { border-radius: 8px; }
 .modo { font-size: .78rem; color: var(--texto2); white-space: nowrap; }
 .filtros { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 0 10px 8px; background: var(--sup); border-bottom: 1px solid var(--borda); }
 select, input, textarea { width: 100%; background: var(--sup); border: 1px solid var(--borda); border-radius: 10px; padding: 9px; min-height: 44px; }

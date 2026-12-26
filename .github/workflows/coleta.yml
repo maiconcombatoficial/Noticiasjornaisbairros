@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["src/**", "web/*", "web/icons/**", "web/mapa/**", "package.json", ".github/workflows/coleta.yml"]
+    paths: ["src/**", "web/*", "web/icons/**", "package.json", ".github/workflows/coleta.yml"]
 
 permissions:
   contents: write

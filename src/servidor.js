@@ -2,27 +2,17 @@
 /**
  * Servidor HTTP sem dependências: serve o app (pasta web/) e roda o coletor periodicamente.
  * Variáveis: PORT (3000), INTERVALO_MIN (20), COLETAR_AO_INICIAR (true), TOKEN_COLETA (opcional)
- * Mapa: MAPA_PASTA (data/mapa), TOKEN_EQUIPE, ANTHROPIC_API_KEY, MODELO_IA, IA_LIMITE_DIA (300), CONFIAR_PROXY (false)
  */
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { coletarTudo, soExportar } = require('./coletor');
-const { criarMapa } = require('./mapa');
-const { criarAnalise } = require('./analise');
 
 const RAIZ = path.resolve(__dirname, '..');
 const WEB = path.join(RAIZ, 'web');
 const PORT = Number(process.env.PORT || 3000);
 const INTERVALO_MIN = Number(process.env.INTERVALO_MIN || 20);
 const TOKEN = process.env.TOKEN_COLETA || '';
-const mapa = criarMapa({
-  pasta: process.env.MAPA_PASTA || path.join(process.env.DB_PATH ? path.dirname(path.resolve(process.env.DB_PATH)) : path.join(RAIZ, 'data'), 'mapa'),
-  token: process.env.TOKEN_EQUIPE,
-  analisar: criarAnalise(),
-  limiteIaDia: Number(process.env.IA_LIMITE_DIA || 300),
-  confiarProxy: process.env.CONFIAR_PROXY === 'true',
-});
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -52,15 +42,8 @@ function enviarArquivo(res, arquivo) {
 }
 
 const servidor = http.createServer(async (req, res) => {
-  let url; let p;
-  try {
-    url = new URL(req.url, 'http://localhost');
-    p = decodeURIComponent(url.pathname);
-  } catch {
-    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
-    return res.end('endereço inválido');
-  }
-  if (p.startsWith('/api/mapa/')) return mapa.tratar(req, res, p);
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  let p = decodeURIComponent(url.pathname);
 
   if (p === '/healthz') {
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -77,8 +60,7 @@ const servidor = http.createServer(async (req, res) => {
     return res.end(JSON.stringify({ iniciada: !jaRodando, mensagem: jaRodando ? 'coleta já em andamento' : 'coleta iniciada' }));
   }
 
-  if (p === '/mapa') { res.writeHead(302, { location: '/mapa/' }); return res.end(); }
-  if (p.endsWith('/')) p += 'index.html';
+  if (p === '/') p = '/index.html';
   const arquivo = path.normalize(path.join(WEB, p));
   if (!arquivo.startsWith(WEB + path.sep) || !fs.existsSync(arquivo) || fs.statSync(arquivo).isDirectory()) {
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });

@@ -1,7 +1,6 @@
 FROM node:22-alpine
 WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+COPY package.json ./
 COPY src ./src
 COPY web ./web
 ENV PORT=3000 DB_PATH=/app/data/noticias.db INTERVALO_MIN=20 NODE_ENV=production

@@ -1,0 +1,12 @@
+{
+  "name": "problemas-da-cidade",
+  "version": "1.0.0",
+  "description": "Fotografe buracos, mato, lixo, alagamentos e outros problemas da cidade e veja tudo num mapa.",
+  "private": true,
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/servidor.js",
+    "test": "node --disable-warning=ExperimentalWarning --test \"tests/**/*.test.js\""
+  },
+  "optionalDependencies": { "@anthropic-ai/sdk": "^1.25.0" }
+}

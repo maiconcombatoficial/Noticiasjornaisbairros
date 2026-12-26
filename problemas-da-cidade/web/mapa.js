@@ -3,7 +3,7 @@
   'use strict';
   const M = window.Mapa;
   const CENTRO = [-27.595, -48.52]; // Florianópolis; mude aqui para outra cidade
-  const API = '../api/mapa';
+  const API = 'api/mapa';
   const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
   const CREDITO = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
   const LADO_MAX = 1600;
@@ -625,8 +625,8 @@
     ligar();
     try { estado.locais = await lerLocais(); estado.ronda = await bd('readonly', (s) => s.getAll(), 'ronda'); mostrarRonda(); } catch (e) { avisar(`Este navegador não deixa guardar registros: ${e.message}`); }
     desenhar();
-    fetch('../api/bairros.json').then((r) => r.json()).then((j) => {
-      estado.bairros = j.regioes.flatMap((r) => r.bairros.map((b) => b.nome));
+    fetch('bairros.json').then((r) => r.json()).then((j) => {
+      estado.bairros = j;
       $('#bairros').append(...estado.bairros.map((n) => new Option(n)));
     }).catch(() => {});
     await atualizar();

@@ -3,7 +3,7 @@
  * Análise da foto por IA (API da Anthropic): diz qual problema urbano aparece e sugere gravidade e descrição.
  * Só liga com ANTHROPIC_API_KEY e MODELO_IA definidos e o pacote opcional @anthropic-ai/sdk instalado.
  */
-const { CATEGORIAS, GRAVIDADES } = require('../web/mapa/logica');
+const { CATEGORIAS, GRAVIDADES } = require('../web/logica');
 
 const ids = CATEGORIAS.map((c) => c.id);
 const ESQUEMA = {

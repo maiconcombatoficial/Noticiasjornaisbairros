@@ -5,7 +5,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const L = require('../web/mapa/logica');
+const L = require('../web/logica');
 const { criarMapa } = require('../src/mapa');
 const { criarAnalise } = require('../src/analise');
 
