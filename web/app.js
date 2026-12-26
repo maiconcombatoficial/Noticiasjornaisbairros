@@ -11,7 +11,7 @@
     puxar: $('#puxar'), puxarTexto: $('.puxar-texto'), avisoVersao: $('#aviso-versao'), btnVersao: $('#btn-versao'), toast: $('#toast'), versao: $('#versao'),
     toastTexto: $('#toast-texto'), toastAcao: $('#toast-acao'), btnArquivadas: $('#btn-arquivadas'), btnLerDepois: $('#btn-lerdepois'), btnLote: $('#btn-lote'), barraLote: $('#barra-lote'), barraLoteBotoes: $('#barra-lote-botoes'), btnPautas: $('#btn-pautas'), btnAgenda: $('#btn-agenda'), subAgenda: $('#sub-agenda'), selFormato: $('#sel-formato'), selTema: $('#sel-tema'),
   };
-  const APP_VERSAO = '1.22';
+  const APP_VERSAO = '1.23';
   const PAGINA = 40;
   // Botão "Gerar carrossel": abre o WhatsApp do @Orbis com o pedido já escrito (padrão Maicon Combat)
   const CARROSSEL_WHATSAPP = '5548996102910'; // +55 48 99610-2910

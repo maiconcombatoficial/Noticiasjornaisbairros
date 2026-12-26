@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mapa de Problemas da Cidade</title>
+<meta name="description" content="Fotografe buracos, mato, lixo, alagamentos e outros problemas da cidade e veja tudo no mapa.">
+<meta name="theme-color" content="#0b1324" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="../icons/icone.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../icons/icone-192.png">
+<link rel="stylesheet" href="lib/leaflet.css">
+<link rel="stylesheet" href="lib/MarkerCluster.css">
+<link rel="stylesheet" href="mapa.css">
+</head>
+<body>
+<header>
+  <a class="voltar" href="../" aria-label="Voltar às notícias">‹</a>
+  <h1>Problemas da Cidade</h1>
+  <span id="modo" class="modo"></span>
+  <button type="button" id="btn-menu" class="redondo" aria-label="Opções">☰</button>
+</header>
+<nav class="filtros" aria-label="Filtros">
+  <select id="f-categoria" aria-label="Tipo de problema"></select>
+  <select id="f-status" aria-label="Situação"></select>
+  <select id="f-bairro" aria-label="Bairro"></select>
+</nav>
+<main>
+  <section id="tela-mapa" aria-label="Mapa"><div id="mapa"></div>
+    <button type="button" id="btn-local" class="redondo flutua" aria-label="Ir para a minha localização">◎</button>
+  </section>
+  <section id="tela-lista" hidden aria-label="Lista"><div id="lista"></div></section>
+  <section id="tela-painel" hidden aria-label="Resumo"><div id="painel"></div></section>
+</main>
+<footer>
+  <button type="button" data-tela="mapa" aria-pressed="true">🗺️<span>Mapa</span></button>
+  <button type="button" data-tela="lista" aria-pressed="false">📋<span>Lista</span></button>
+  <label class="fotografar">📷<span>Fotografar</span><input type="file" id="in-camera" accept="image/*" capture="environment"></label>
+  <label>🖼️<span>Galeria</span><input type="file" id="in-galeria" accept="image/*" multiple></label>
+  <button type="button" data-tela="painel" aria-pressed="false">📊<span>Resumo</span></button>
+</footer>
+
+<dialog id="dlg-novo" aria-labelledby="novo-titulo" closedby="none">
+  <form id="form-novo">
+    <div class="cab"><h1 id="novo-titulo">Novo registro</h1><button type="button" id="novo-fechar" class="redondo" aria-label="Descartar">✕</button></div>
+    <div class="foto-caixa"><canvas id="novo-foto" aria-label="Foto do problema"></canvas></div>
+    <div class="linha">
+      <button type="button" id="btn-borrar" aria-pressed="false">▦ Borrar rosto ou placa</button>
+      <button type="button" id="btn-ia" hidden>✨ Analisar foto</button>
+    </div>
+    <p id="ia-aviso" class="nota" role="status" hidden></p>
+    <fieldset><legend>Qual é o problema?</legend><div id="novo-categorias" class="opcoes"></div></fieldset>
+    <fieldset><legend>Gravidade</legend><div id="novo-gravidades" class="opcoes tres"></div></fieldset>
+    <label>Descrição (opcional)<textarea id="novo-descricao" rows="2" maxlength="1000" placeholder="Ex.: buraco fundo na faixa da direita"></textarea></label>
+    <h2>Onde fica?</h2>
+    <p id="gps-aviso" class="nota" role="status"></p>
+    <div class="mini"><div id="mini-mapa"></div><span class="alvo" aria-hidden="true">📍</span></div>
+    <div class="linha"><button type="button" id="btn-gps">◎ Usar minha localização</button><button type="button" id="btn-aqui">✓ O ponto é aqui</button></div>
+    <label>Endereço ou referência<input id="novo-endereco" maxlength="200" autocomplete="off"></label>
+    <label>Bairro<input id="novo-bairro" maxlength="80" list="bairros" autocomplete="off"></label>
+    <datalist id="bairros"></datalist>
+    <p id="perto-aviso" class="nota alerta" role="status" hidden></p>
+    <p id="novo-erro" class="nota erro" role="alert" hidden></p>
+    <button type="submit" class="principal">Salvar no mapa</button>
+    <p class="nota">O mapa e o endereço vêm do OpenStreetMap, que recebe a posição consultada.</p>
+  </form>
+</dialog>
+
+<dialog id="dlg-detalhe" aria-labelledby="det-titulo" closedby="any"><div id="detalhe"></div></dialog>
+<dialog id="dlg-menu" aria-labelledby="menu-titulo" closedby="any">
+  <div class="cab"><h1 id="menu-titulo">Opções</h1><button type="button" class="redondo" data-fechar aria-label="Fechar">✕</button></div>
+  <p id="menu-modo" class="nota"></p>
+  <div class="menu">
+    <button type="button" id="exp-csv">Baixar planilha (CSV)</button>
+    <button type="button" id="exp-geo">Baixar para sistemas de mapa (GeoJSON)</button>
+    <button type="button" id="exp-copia">Baixar cópia completa, com fotos</button>
+    <label class="botao">Abrir cópia completa<input type="file" id="in-copia" accept=".json,application/json"></label>
+  </div>
+  <form id="form-equipe" hidden>
+    <label>Código da equipe<input id="equipe-codigo" type="password" autocomplete="current-password" required></label>
+    <button type="submit">Entrar como equipe</button>
+    <p id="equipe-erro" class="nota erro" role="alert" hidden></p>
+  </form>
+  <button type="button" id="equipe-sair" hidden>Sair da equipe</button>
+</dialog>
+<div id="aviso" role="status" hidden></div>
+<script src="lib/leaflet.js"></script>
+<script src="lib/leaflet.markercluster.js"></script>
+<script src="lib/exifr.js"></script>
+<script src="logica.js"></script>
+<script src="mapa.js"></script>
+</body>
+</html>
