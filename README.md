@@ -55,6 +55,11 @@ Abre pelo ícone 📍 no topo ou direto em `.../mapa/`, e pode ser instalado no 
 
 - **Foto → mapa**: a posição vem do GPS da própria foto (galeria), do GPS do aparelho (câmera) ou do ponto marcado no mapa.
   O endereço e o bairro são preenchidos pelo OpenStreetMap/Nominatim e podem ser corrigidos.
+- **🚚 Ronda automática**: com o celular preso no veículo, tira uma foto a cada 20 m com a posição (funciona sem internet). Depois,
+  a IA separa as que mostram problema (as demais são apagadas) ou você revê uma a uma. Nada vai ao mapa sem confirmação.
+  A tela precisa ficar aberta. Cada foto consome uma análise: 1 km dá cerca de 50 fotos, então ajuste `IA_LIMITE_DIA`.
+- **Prioridade de 0 a 100, com o motivo** (gravidade, risco de acidente, tempo em aberto, repetição no local) e **rota do dia** com as 8 mais urgentes.
+- **Antes e depois**: a foto do conserto marca a ocorrência como resolvida.
 - **Mapa, lista e resumo**, com filtros por tipo, situação e bairro. Avisa quando já há um registro igual a até 40 m.
 - **Privacidade**: os metadados da foto original são eliminados e há um botão para borrar rostos e placas.
 - **Exporta** CSV, GeoJSON e uma cópia completa com fotos, que pode ser aberta em outro aparelho.

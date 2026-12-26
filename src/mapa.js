@@ -32,18 +32,19 @@ function criarMapa({ pasta, token, analisar = null, limiteIaDia = 300, confiarPr
     CREATE TABLE IF NOT EXISTS ocorrencias (
       id TEXT PRIMARY KEY, categoria TEXT NOT NULL, gravidade TEXT NOT NULL, status TEXT NOT NULL, descricao TEXT, endereco TEXT, bairro TEXT,
       lat REAL NOT NULL, lng REAL NOT NULL, precisao REAL, criada_em TEXT NOT NULL, recebida_em TEXT NOT NULL, atualizada_em TEXT NOT NULL,
-      publicada INTEGER NOT NULL DEFAULT 0);`);
+      publicada INTEGER NOT NULL DEFAULT 0, tem_depois INTEGER NOT NULL DEFAULT 0);`);
   const st = {
     um: db.prepare('SELECT * FROM ocorrencias WHERE id = ?'),
     todas: db.prepare('SELECT * FROM ocorrencias ORDER BY criada_em DESC'),
     publicas: db.prepare('SELECT * FROM ocorrencias WHERE publicada = 1 ORDER BY criada_em DESC'),
     pendentes: db.prepare('SELECT COUNT(*) AS n FROM ocorrencias WHERE publicada = 0'),
-    inserir: db.prepare(`INSERT INTO ocorrencias VALUES (@id,@categoria,@gravidade,@status,@descricao,@endereco,@bairro,@lat,@lng,@precisao,@criada_em,@recebida_em,@atualizada_em,@publicada)`),
+    inserir: db.prepare(`INSERT INTO ocorrencias VALUES (@id,@categoria,@gravidade,@status,@descricao,@endereco,@bairro,@lat,@lng,@precisao,@criada_em,@recebida_em,@atualizada_em,@publicada,0)`),
     editar: db.prepare(`UPDATE ocorrencias SET categoria=@categoria, gravidade=@gravidade, status=@status, descricao=@descricao, endereco=@endereco, bairro=@bairro,
       publicada=@publicada, atualizada_em=@atualizada_em WHERE id=@id`),
+    depois: db.prepare("UPDATE ocorrencias SET tem_depois = 1, status = 'resolvida', atualizada_em = ? WHERE id = ?"),
     apagar: db.prepare('DELETE FROM ocorrencias WHERE id = ?'),
   };
-  const sair = (o) => ({ ...o, publicada: !!o.publicada });
+  const sair = (o) => ({ ...o, publicada: !!o.publicada, tem_depois: !!o.tem_depois });
 
   // limites por endereço de origem, em memória
   const usos = new Map();
@@ -125,15 +126,21 @@ function criarMapa({ pasta, token, analisar = null, limiteIaDia = 300, confiarPr
         throw new Falha(502, 'não consegui analisar a foto agora');
       }
     }
-    const m = /^\/(ocorrencias|fotos)\/([0-9a-f-]{36})(\.jpg)?$/.exec(p);
+    const m = /^\/(ocorrencias|fotos)\/([0-9a-f-]{36})(\.jpg|-depois\.jpg|\/depois)?$/.exec(p);
     const o = m && st.um.get(m[2]);
     if (!o) throw new Falha(404, 'não encontrado');
-    if (m[1] === 'fotos' && m[3] && req.method === 'GET') {
+    if (m[1] === 'fotos' && /jpg$/.test(m[3] || '') && req.method === 'GET') {
       if (!o.publicada && !equipe) throw new Falha(404, 'não encontrado');
-      const arq = path.join(fotos, `${o.id}.jpg`);
+      const arq = path.join(fotos, `${o.id}${m[3]}`);
       if (!fs.existsSync(arq)) throw new Falha(404, 'não encontrado');
       res.writeHead(200, { 'content-type': 'image/jpeg', 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=3600' });
       return fs.createReadStream(arq).pipe(res);
+    }
+    if (m[1] === 'ocorrencias' && m[3] === '/depois' && req.method === 'POST') { // foto do conserto: marca como resolvida
+      exigirEquipe(req);
+      fs.writeFileSync(path.join(fotos, `${o.id}-depois.jpg`), lerFoto((await lerJson(req)).foto));
+      st.depois.run(new Date().toISOString(), o.id);
+      return json(res, 200, sair(st.um.get(o.id)));
     }
     if (m[1] === 'ocorrencias' && !m[3] && req.method === 'PATCH') {
       exigirEquipe(req);
@@ -149,7 +156,7 @@ function criarMapa({ pasta, token, analisar = null, limiteIaDia = 300, confiarPr
     if (m[1] === 'ocorrencias' && !m[3] && req.method === 'DELETE') {
       exigirEquipe(req);
       st.apagar.run(o.id);
-      fs.rmSync(path.join(fotos, `${o.id}.jpg`), { force: true });
+      for (const f of ['.jpg', '-depois.jpg']) fs.rmSync(path.join(fotos, o.id + f), { force: true });
       return json(res, 200, { ok: true });
     }
     throw new Falha(405, 'método não aceito');

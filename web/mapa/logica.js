@@ -10,6 +10,7 @@
     { id: 'lixo', nome: 'Lixo ou entulho', emoji: '🗑️' },
     { id: 'alagamento', nome: 'Alagamento', emoji: '🌊' },
     { id: 'esgoto', nome: 'Esgoto ou vazamento', emoji: '🚰' },
+    { id: 'bueiro', nome: 'Bueiro aberto ou entupido', emoji: '⚠️' },
     { id: 'calcada', nome: 'Calçada danificada', emoji: '🚶' },
     { id: 'iluminacao', nome: 'Iluminação pública', emoji: '💡' },
     { id: 'sinalizacao', nome: 'Sinalização', emoji: '🚧' },
@@ -38,6 +39,36 @@
     return lista
       .filter((o) => o.id !== novo.id && o.categoria === novo.categoria && o.status !== 'resolvida')
       .map((o) => ({ o, d: distancia(o, novo) })).filter((x) => x.d <= raio).sort((a, b) => a.d - b.d);
+  }
+  const RISCO = { buraco: 20, alagamento: 20, fiacao: 20, bueiro: 20, arvore: 20, sinalizacao: 20, esgoto: 12, calcada: 12, iluminacao: 12 };
+  /** Nota de 0 a 100 para decidir o que atacar primeiro, com os motivos por extenso. Resolvida = 0. */
+  function prioridade(o, lista, agora = Date.now()) {
+    if (o.status === 'resolvida') return { nota: 0, motivos: ['já resolvida'] };
+    const motivos = [`gravidade ${nomeGravidade(o.gravidade).toLowerCase()}`];
+    let nota = { alta: 50, media: 30, baixa: 10 }[o.gravidade] || 30;
+    const risco = RISCO[o.categoria] || 5; nota += risco;
+    if (risco === 20) motivos.push('pode causar acidente');
+    const dias = Math.max(0, Math.floor((agora - new Date(o.criada_em)) / 864e5));
+    nota += Math.min(15, Math.floor(dias / 4));
+    if (dias >= 4) motivos.push(`aberta há ${dias} dias`);
+    const vizinhas = lista.filter((x) => x.id !== o.id && x.categoria === o.categoria && distancia(x, o) <= 40).length;
+    nota += Math.min(15, vizinhas * 5);
+    if (vizinhas) motivos.push(`${vizinhas} outro(s) registro(s) igual(is) a até 40 m`);
+    return { nota: Math.min(100, nota), motivos };
+  }
+  /** Rota no Google Maps: as `max` ocorrências mais urgentes, visitadas sempre indo à mais próxima. */
+  function rotaDoDia(lista, max = 8) {
+    const resta = lista.filter((o) => o.status !== 'resolvida').map((o) => ({ o, n: prioridade(o, lista).nota })).sort((a, b) => b.n - a.n).slice(0, max).map((x) => x.o);
+    if (!resta.length) return null;
+    const ordem = [resta.shift()];
+    while (resta.length) {
+      const u = ordem[ordem.length - 1];
+      resta.sort((a, b) => distancia(u, a) - distancia(u, b)); ordem.push(resta.shift());
+    }
+    const pt = (o) => `${o.lat.toFixed(6)},${o.lng.toFixed(6)}`;
+    const q = new URLSearchParams({ api: '1', travelmode: 'driving', destination: pt(ordem[ordem.length - 1]) });
+    if (ordem.length > 1) q.set('waypoints', ordem.slice(0, -1).map(pt).join('|'));
+    return { ordem, link: `https://www.google.com/maps/dir/?${q}` };
   }
   const coordOk = (lat, lng) => Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0);
   const linkMapa = (o) => `https://www.google.com/maps?q=${o.lat.toFixed(6)},${o.lng.toFixed(6)}`;
@@ -68,9 +99,9 @@
       if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`; // evita fórmula ao abrir na planilha
       return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
-    const cab = ['id', 'data', 'categoria', 'gravidade', 'situacao', 'bairro', 'endereco', 'descricao', 'latitude', 'longitude', 'precisao_m', 'mapa'];
+    const cab = ['id', 'data', 'categoria', 'gravidade', 'situacao', 'bairro', 'endereco', 'descricao', 'latitude', 'longitude', 'precisao_m', 'mapa', 'prioridade'];
     const linhas = lista.map((o) => [o.id, o.criada_em, categoria(o.categoria).nome, nomeGravidade(o.gravidade), nomeStatus(o.status), o.bairro, o.endereco,
-      o.descricao, o.lat, o.lng, o.precisao, linkMapa(o)]);
+      o.descricao, o.lat, o.lng, o.precisao, linkMapa(o), prioridade(o, lista).nota]);
     return `\ufeff${[cab, ...linhas].map((l) => l.map(cel).join(';')).join('\r\n')}\r\n`;
   }
   function geojson(lista) {
@@ -85,5 +116,5 @@
       `Gravidade: ${nomeGravidade(o.gravidade)} · Situação: ${nomeStatus(o.status)}`,
       `Registrado em ${new Date(o.criada_em).toLocaleDateString('pt-BR')}`, `🗺️ ${linkMapa(o)}`].filter(Boolean).join('\n');
   }
-  return { CATEGORIAS, GRAVIDADES, STATUS, categoria, nomeStatus, nomeGravidade, distancia, proximas, coordOk, linkMapa, validar, csv, geojson, textoCompartilhar };
+  return { CATEGORIAS, GRAVIDADES, STATUS, categoria, nomeStatus, nomeGravidade, distancia, proximas, prioridade, rotaDoDia, coordOk, linkMapa, validar, csv, geojson, textoCompartilhar };
 });

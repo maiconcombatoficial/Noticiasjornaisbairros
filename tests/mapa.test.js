@@ -86,3 +86,20 @@ test('análise por IA: interpreta a resposta e rejeita recusa', async () => {
   resposta = { stop_reason: 'refusal', content: [] };
   await assert.rejects(analisar(Buffer.from('abc')), /refusal/);
 });
+test('prioridade explica o motivo e a rota começa pela mais urgente', () => {
+  const agora = Date.parse('2026-01-22T10:00:00Z');
+  const lista = [reg(1), reg(2, { categoria: 'vandalismo', gravidade: 'baixa', lat: -27.7 }), reg(3, { status: 'resolvida', lat: -27.8 }), reg(4, { lat: -27.6001 })];
+  const p = L.prioridade(lista[0], lista, agora);
+  assert.equal(p.nota, 80); assert.match(p.motivos.join(), /há 20 dias/);
+  assert.equal(L.prioridade(lista[2], lista, agora).nota, 0);
+  assert.deepEqual(L.rotaDoDia(lista).ordem.map((o) => o.id), [id(1), id(4), id(2)]);
+  assert.equal(L.rotaDoDia([]), null);
+});
+test('foto do conserto: só a equipe, e marca como resolvida', async (t) => {
+  const p = await subir(t); const c = await entrar(p);
+  await p('/ocorrencias', 'POST', { ...reg(1), foto: FOTO }, c);
+  assert.equal((await p(`/ocorrencias/${id(1)}/depois`, 'POST', { foto: FOTO })).status, 403);
+  const r = await (await p(`/ocorrencias/${id(1)}/depois`, 'POST', { foto: FOTO }, c)).json();
+  assert.equal(r.status, 'resolvida'); assert.equal(r.tem_depois, true);
+  assert.equal((await p(`/fotos/${id(1)}-depois.jpg`)).status, 200);
+});

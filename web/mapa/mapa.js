@@ -14,17 +14,17 @@
     e.append(...filhos.filter((f) => f != null && f !== false));
     return e;
   }
-  const estado = { servidor: false, ia: false, equipe: false, locais: [], remotos: [], tela: 'mapa', bairros: [] };
+  const estado = { servidor: false, ia: false, equipe: false, locais: [], remotos: [], ronda: [], tela: 'mapa', bairros: [] };
 
   // ---------- armazenamento no aparelho ----------
   const banco = new Promise((ok, falha) => {
     const p = indexedDB.open('mapa-problemas', 1);
-    p.onupgradeneeded = () => p.result.createObjectStore('ocorrencias', { keyPath: 'id' });
+    p.onupgradeneeded = () => { for (const n of ['ocorrencias', 'ronda']) p.result.createObjectStore(n, { keyPath: 'id' }); };
     p.onsuccess = () => ok(p.result); p.onerror = () => falha(p.error);
   });
-  async function bd(modo, fn) {
-    const t = (await banco).transaction('ocorrencias', modo);
-    const r = fn(t.objectStore('ocorrencias'));
+  async function bd(modo, fn, nome = 'ocorrencias') {
+    const t = (await banco).transaction(nome, modo);
+    const r = fn(t.objectStore(nome));
     return new Promise((ok, falha) => { t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => falha(t.error || new Error('sem espaço no aparelho')); });
   }
   const gravar = (o) => bd('readwrite', (s) => s.put(o));
@@ -59,8 +59,9 @@
     try {
       for (const o of estado.locais.filter((x) => !x.enviada)) {
         try {
-          const { foto, enviada, erro, ...dados } = o;
+          const { foto, depois, enviada, erro, ...dados } = o;
           const r = await api('/ocorrencias', 'POST', { ...dados, foto: await emBase64(foto) });
+          if (depois && estado.equipe) await api(`/ocorrencias/${o.id}/depois`, 'POST', { foto: await emBase64(depois) });
           o.enviada = true; o.publicada = !!r.publicada; delete o.erro;
         } catch (e) {
           if (![400, 413].includes(e.codigo)) { avisar(`Envio adiado: ${e.message}`); break; } // tenta de novo depois
@@ -84,10 +85,12 @@
       && (!s || (s === 'pendentes' ? o.status !== 'resolvida' : s === 'revisar' ? o.remota && !o.publicada : o.status === s)));
   }
   const urls = new Map();
-  function urlFoto(o) {
-    if (o.remota) return `${API}/fotos/${o.id}.jpg`;
-    if (!urls.has(o.id)) urls.set(o.id, URL.createObjectURL(o.foto));
-    return urls.get(o.id);
+  const temDepois = (o) => (o.remota ? o.tem_depois : !!o.depois);
+  function urlFoto(o, depois = false) {
+    if (o.remota) return `${API}/fotos/${o.id}${depois ? '-depois' : ''}.jpg${depois ? `?v=${encodeURIComponent(o.atualizada_em)}` : ''}`;
+    const blob = depois ? o.depois : o.foto;
+    if (!urls.has(blob)) urls.set(blob, URL.createObjectURL(blob));
+    return urls.get(blob);
   }
   function situacaoEnvio(o) {
     if (o.remota) return o.publicada ? '' : 'Aguardando revisão';
@@ -99,6 +102,7 @@
   function selos(o) {
     const s = [criar('span', { className: `selo s-${o.gravidade}`, textContent: `Gravidade ${M.nomeGravidade(o.gravidade).toLowerCase()}` }),
       criar('span', { className: `selo ${o.status === 'resolvida' ? 's-resolvida' : 's-neutro'}`, textContent: M.nomeStatus(o.status) })];
+    if (o.status !== 'resolvida') s.unshift(criar('span', { className: 'selo s-neutro', textContent: `Prioridade ${M.prioridade(o, todas()).nota}` }));
     const envio = situacaoEnvio(o);
     if (envio) s.push(criar('span', { className: 'selo s-media', textContent: envio }));
     return s;
@@ -121,14 +125,18 @@
         icon: L.divIcon({ className: '', iconSize: [36, 36], iconAnchor: [18, 42],
           html: `<div class="pino c-${cor} ${situacaoEnvio(o) ? 'pendente' : ''}"><span>${c.emoji}</span></div>` }) }).on('click', () => abrirDetalhe(o.id));
     }));
-    $('#lista').replaceChildren(...(lista.length ? lista.map((o) => {
+    const total = todas();
+    const emOrdem = estado.ordem === 'data' ? lista : lista.map((o) => [o, M.prioridade(o, total).nota]).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+    const ordenar = criar('select', { ariaLabel: 'Ordem da lista', onchange: () => { estado.ordem = ordenar.value; desenhar(); } }, new Option('Mais urgentes primeiro', 'prioridade'), new Option('Mais recentes primeiro', 'data'));
+    ordenar.value = estado.ordem || 'prioridade';
+    $('#lista').replaceChildren(...(lista.length ? [ordenar, ...emOrdem.map((o) => {
       const c = M.categoria(o.categoria);
       const b = criar('button', { type: 'button', className: 'item', onclick: () => abrirDetalhe(o.id) },
         criar('img', { src: urlFoto(o), alt: '', loading: 'lazy' }),
         criar('div', {}, criar('strong', { textContent: `${c.emoji} ${c.nome}` }), criar('small', { textContent: [o.bairro, o.endereco].filter(Boolean).join(' · ') || 'Sem endereço' }),
           criar('small', { textContent: data(o.criada_em) }), ...selos(o)));
       return b;
-    }) : [criar('p', { className: 'vazio', textContent: todas().length ? 'Nenhum registro com esses filtros.' : 'Nenhum problema registrado ainda. Toque em Fotografar para começar.' })]));
+    })] : [criar('p', { className: 'vazio', textContent: todas().length ? 'Nenhum registro com esses filtros.' : 'Nenhum problema registrado ainda. Toque em Fotografar para começar.' })]));
     desenharPainel(lista);
     atualizarBairros();
     $('#modo').textContent = estado.equipe ? 'Equipe' : temServidor() ? (estado.servidor ? 'Mapa compartilhado' : 'Sem conexão') : 'Só neste aparelho';
@@ -146,9 +154,11 @@
   function desenharPainel(lista) {
     if (!lista.length) return $('#painel').replaceChildren(criar('p', { className: 'vazio', textContent: 'O resumo aparece quando houver registros.' }));
     const num = (t, v) => criar('div', {}, criar('dt', { textContent: t }), criar('dd', { textContent: v }));
+    const rota = M.rotaDoDia(lista);
     $('#painel').replaceChildren(
       criar('dl', { className: 'numeros' }, num('Registros', lista.length), num('Sem solução', lista.filter((o) => o.status !== 'resolvida').length),
         num('Graves em aberto', lista.filter((o) => o.gravidade === 'alta' && o.status !== 'resolvida').length)),
+      rota && criar('p', {}, criar('a', { href: rota.link, target: '_blank', rel: 'noopener', textContent: `🚗 Abrir a rota do dia (${rota.ordem.length} mais urgentes)` })),
       ...barras('Por tipo de problema', lista, (o) => { const c = M.categoria(o.categoria); return `${c.emoji} ${c.nome}`; }),
       ...barras('Por bairro', lista, (o) => o.bairro || 'Sem bairro'));
   }
@@ -198,13 +208,15 @@
   }
   async function proxima() {
     const item = fila.shift();
+    const daRonda = item && item.ronda;
     if (!item) { novo = null; if ($('#dlg-novo').open) $('#dlg-novo').close(); return; }
     let img;
     try { img = await carregarImagem(item.arquivo); } catch (e) { avisar(e.message); return proxima(); }
     const escala = Math.min(1, LADO_MAX / Math.max(img.naturalWidth, img.naturalHeight));
     tela.width = Math.round(img.naturalWidth * escala); tela.height = Math.round(img.naturalHeight * escala);
     tela.getContext('2d').drawImage(img, 0, 0, tela.width, tela.height); // redesenhar elimina os metadados da foto original
-    const atual = novo = { id: uuid(), lat: null, lng: null, precisao: null, criada_em: new Date().toISOString(), mexeu: false };
+    const atual = novo = { id: uuid(), lat: null, lng: null, precisao: null, criada_em: daRonda ? daRonda.criada_em : new Date().toISOString(), mexeu: false, ronda: daRonda || null };
+    $('#btn-nada').hidden = !daRonda;
     $('#form-novo').reset();
     $('#form-novo').querySelector('[name=gravidade][value=media]').checked = true;
     ['#ia-aviso', '#perto-aviso', '#novo-erro'].forEach((s) => { $(s).hidden = true; });
@@ -220,6 +232,10 @@
       mini.on('dragend', () => { fixar({ ...centro(), precisao: null }, 'Ponto marcado por você no mapa.'); });
     }
     mini.invalidateSize(); mini.setView(mapa.getCenter(), Math.max(mapa.getZoom(), 13), { animate: false });
+    if (daRonda) {
+      if (daRonda.sugestao) aplicarSugestao(daRonda.sugestao, atual); else if (estado.ia) analisar();
+      return fixar(daRonda, 'Localização registrada durante a ronda. Arraste o mapa se precisar corrigir.', true);
+    }
     if (estado.ia) analisar();
 
     let p = null;
@@ -270,24 +286,27 @@
     a.hidden = !perto.length;
     if (perto.length) a.textContent = `Já existe um registro de “${M.categoria(cat).nome}” a ${Math.round(perto[0].d)} m daqui, de ${data(perto[0].o.criada_em)}. Veja se não é o mesmo problema.`;
   }
+  function aplicarSugestao(r, alvo) {
+    const a = $('#ia-aviso'); const f = $('#form-novo');
+    const certeza = { alta: '', media: ' (confira)', baixa: ' (pouca certeza, confira)' }[r.confianca] || '';
+    let msg = 'A IA não encontrou um problema urbano nesta foto. Se houver, escolha abaixo.';
+    if (r.problema) {
+      if (!f.elements.categoria.value) f.elements.categoria.value = r.categoria;
+      if (!alvo.gravidadeManual) f.elements.gravidade.value = r.gravidade;
+      if (!$('#novo-descricao').value) $('#novo-descricao').value = r.descricao;
+      msg = `Sugestão da IA: ${M.categoria(r.categoria).nome}${certeza}.`;
+      if (r.outros.length) msg += ` Também aparece: ${r.outros.map((c) => M.categoria(c).nome.toLowerCase()).join(', ')}.`;
+      verificarPerto();
+    }
+    if (r.dados_pessoais) msg += ' Há rosto ou placa visível: borre antes de salvar.';
+    a.hidden = false; a.className = r.dados_pessoais ? 'nota alerta' : 'nota'; a.textContent = msg;
+  }
   async function analisar() {
-    const alvo = novo; const a = $('#ia-aviso'); const f = $('#form-novo');
+    const alvo = novo; const a = $('#ia-aviso');
     a.hidden = false; a.className = 'nota'; a.textContent = 'Analisando a foto…'; $('#btn-ia').disabled = true;
     try {
       const r = await api('/analisar', 'POST', { foto: await emBase64(await exportarFoto()) });
-      if (novo !== alvo) return;
-      const certeza = { alta: '', media: ' (confira)', baixa: ' (pouca certeza, confira)' }[r.confianca] || '';
-      let msg = 'A IA não encontrou um problema urbano nesta foto. Se houver, escolha abaixo.';
-      if (r.problema) {
-        if (!f.elements.categoria.value) f.elements.categoria.value = r.categoria;
-        if (!alvo.gravidadeManual) f.elements.gravidade.value = r.gravidade;
-        if (!$('#novo-descricao').value) $('#novo-descricao').value = r.descricao;
-        msg = `Sugestão da IA: ${M.categoria(r.categoria).nome}${certeza}.`;
-        if (r.outros.length) msg += ` Também aparece: ${r.outros.map((c) => M.categoria(c).nome.toLowerCase()).join(', ')}.`;
-        verificarPerto();
-      }
-      if (r.dados_pessoais) { msg += ' Há rosto ou placa visível: borre antes de salvar.'; a.className = 'nota alerta'; }
-      a.textContent = msg;
+      if (novo === alvo) aplicarSugestao(r, alvo);
     } catch (e) { if (novo === alvo) a.textContent = `Análise automática indisponível: ${e.message}. Escolha o problema abaixo.`; } finally { if (novo === alvo) $('#btn-ia').disabled = false; }
   }
   function borrar(ligar) { $('#btn-borrar').setAttribute('aria-pressed', ligar); $('.foto-caixa').classList.toggle('borrando', ligar); }
@@ -319,6 +338,7 @@
       o.foto = await exportarFoto(); o.enviada = false;
       await gravar(o);
       estado.locais.push(o);
+      if (novo.ronda) await tirarDaRonda(novo.ronda);
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
       ['#f-categoria', '#f-status', '#f-bairro'].forEach((s) => { $(s).value = ''; });
       desenhar(); mapa.setView([o.lat, o.lng], 17);
@@ -326,6 +346,93 @@
       proxima();
       if (estado.servidor) { await sincronizar(); desenhar(); }
     } catch (e) { erro.hidden = false; erro.textContent = `Não consegui salvar: ${e.message}`; } finally { botao.disabled = false; }
+  }
+
+  // ---------- ronda: uma foto a cada PASSO metros ----------
+  const PASSO = 20; const MAX_RONDA = 1500;
+  let ronda = null; let separando = false;
+  const guardarRonda = (r) => bd('readwrite', (s) => s.put(r), 'ronda');
+  async function tirarDaRonda(r) { await bd('readwrite', (s) => s.delete(r.id), 'ronda'); estado.ronda = estado.ronda.filter((x) => x.id !== r.id); mostrarRonda(); }
+  function mostrarRonda(info) {
+    const n = estado.ronda.length; const achados = estado.ronda.filter((r) => r.sugestao).length;
+    $('#ronda-n').hidden = !n; $('#ronda-n').textContent = n;
+    $('#ronda-video').hidden = !ronda; $('#ronda-iniciar').textContent = ronda ? 'Encerrar ronda' : 'Iniciar ronda';
+    $('#ronda-fila').hidden = !n || !!ronda;
+    $('#ronda-fila-titulo').textContent = `${n} foto(s) para rever${achados ? `, ${achados} com problema apontado pela IA` : ''}`;
+    $('#ronda-ia').hidden = !estado.ia || achados === n; $('#ronda-ia').textContent = separando ? 'Parar' : '✨ Separar com IA';
+    if (info) $('#ronda-info').textContent = info;
+  }
+  async function iniciarRonda() {
+    if (ronda) return encerrarRonda();
+    const v = $('#ronda-video'); const esta = ronda = { fotos: 0, ultima: null, quando: 0, ocupado: false };
+    try {
+      if (!navigator.mediaDevices || !navigator.geolocation) throw new Error('Este navegador não oferece câmera e localização (é preciso HTTPS).');
+      const fluxo = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      if (ronda !== esta) { fluxo.getTracks().forEach((t) => t.stop()); return; }
+      esta.fluxo = fluxo;
+      fluxo.getVideoTracks()[0].onended = () => { if (ronda === esta) encerrarRonda('A câmera foi interrompida pelo aparelho. '); };
+      v.srcObject = fluxo; await v.play();
+    } catch (e) {
+      if (ronda === esta) encerrarRonda(e.name === 'NotAllowedError' ? 'O acesso à câmera está bloqueado para este site. ' : `Não consegui abrir a câmera: ${e.message} `);
+      return;
+    }
+    if (ronda !== esta) return;
+    segurarTela();
+    esta.vigia = navigator.geolocation.watchPosition((p) => capturar(esta, p.coords),
+      (e) => { if (e.code === 1) encerrarRonda('O acesso à localização está bloqueado para este site. '); else mostrarRonda('Sem sinal de GPS. As fotos voltam quando o sinal voltar.'); },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+    mostrarRonda('Procurando o GPS…');
+  }
+  async function segurarTela() {
+    try { if (ronda && navigator.wakeLock) ronda.tela = await navigator.wakeLock.request('screen'); } catch { /* a tela pode apagar */ }
+  }
+  async function capturar(esta, c) {
+    if (ronda !== esta || esta.ocupado) return;
+    if (c.accuracy > 40) return mostrarRonda(`GPS impreciso (${Math.round(c.accuracy)} m). Esperando melhorar. ${esta.fotos} foto(s).`);
+    const p = { lat: c.latitude, lng: c.longitude };
+    if (esta.ultima && (M.distancia(esta.ultima, p) < PASSO || Date.now() - esta.quando < 1000)) return;
+    const v = $('#ronda-video'); if (!v.videoWidth) return;
+    esta.ocupado = true;
+    try {
+      const k = Math.min(1, LADO_MAX / Math.max(v.videoWidth, v.videoHeight));
+      const q = criar('canvas', { width: Math.round(v.videoWidth * k), height: Math.round(v.videoHeight * k) });
+      q.getContext('2d').drawImage(v, 0, 0, q.width, q.height);
+      const foto = await new Promise((ok) => q.toBlob(ok, 'image/jpeg', 0.8));
+      if (!foto) return;
+      const r = { id: uuid(), ...p, precisao: Math.round(c.accuracy), criada_em: new Date().toISOString(), foto };
+      await guardarRonda(r); estado.ronda.push(r); esta.fotos++; esta.ultima = p; esta.quando = Date.now();
+      if (ronda === esta) mostrarRonda(`Gravando: ${esta.fotos} foto(s) nesta ronda.`);
+      if (estado.ronda.length >= MAX_RONDA) encerrarRonda(`Limite de ${MAX_RONDA} fotos guardadas. `);
+    } catch (e) { if (ronda === esta) encerrarRonda(`Não consegui guardar a foto (${e.message}). `); } finally { esta.ocupado = false; }
+  }
+  function encerrarRonda(motivo = '') {
+    const r = ronda; ronda = null; if (!r) return;
+    if (r.fluxo) r.fluxo.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+    if (r.vigia !== undefined) navigator.geolocation.clearWatch(r.vigia);
+    if (r.tela) r.tela.release().catch(() => {});
+    $('#ronda-video').srcObject = null;
+    mostrarRonda(`${motivo}Ronda encerrada com ${r.fotos} foto(s).`);
+  }
+  async function separarComIa() {
+    if (separando) { separando = false; return; }
+    const lista = estado.ronda.filter((r) => !r.sugestao);
+    if (!confirm(`Enviar ${lista.length} foto(s) para a IA? As que não mostrarem problema serão apagadas deste aparelho.`)) return;
+    separando = true; let vistas = 0; let achados = 0; let fim = '';
+    for (const r of lista) {
+      if (!separando) break;
+      mostrarRonda(`Analisando ${vistas + 1} de ${lista.length}: ${achados} com problema.`);
+      try {
+        const s = await api('/analisar', 'POST', { foto: await emBase64(r.foto) });
+        vistas++;
+        if (s.problema) { achados++; r.sugestao = s; await guardarRonda(r); } else if (s.confianca !== 'baixa') await tirarDaRonda(r);
+      } catch (e) { fim = ` Parou: ${e.message}. As demais continuam guardadas.`; break; }
+    }
+    separando = false;
+    mostrarRonda(`${vistas} foto(s) analisada(s), ${achados} com problema.${fim}`);
+  }
+  function reverRonda() {
+    fila = [...estado.ronda].sort((a, b) => !!b.sugestao - !!a.sugestao).map((r) => ({ arquivo: r.foto, ronda: r })); total = fila.length;
+    $('#dlg-ronda').close(); proxima();
   }
 
   // ---------- detalhe ----------
@@ -353,10 +460,24 @@
       return criar('label', {}, rotulo, s);
     };
     const botao = (t, onclick, className = '') => criar('button', { type: 'button', textContent: t, onclick, className });
-    $('#detalhe').replaceChildren(
+    const entradaDepois = criar('input', { type: 'file', accept: 'image/*', onchange: async () => {
+      try {
+        const img = await carregarImagem(entradaDepois.files[0]); const k = Math.min(1, LADO_MAX / Math.max(img.naturalWidth, img.naturalHeight));
+        const q = criar('canvas', { width: Math.round(img.naturalWidth * k), height: Math.round(img.naturalHeight * k) });
+        q.getContext('2d').drawImage(img, 0, 0, q.width, q.height);
+        const foto = await new Promise((ok) => q.toBlob(ok, 'image/jpeg', 0.82));
+        if (!o.remota) return mudar({ depois: foto, status: 'resolvida' });
+        const r = await api(`/ocorrencias/${o.id}/depois`, 'POST', { foto: await emBase64(foto) });
+        estado.remotos = estado.remotos.map((x) => (x.id === o.id ? r : x)); desenhar(); abrirDetalhe(id);
+      } catch (e) { avisar(e.message); }
+    } });
+    $('#detalhe').replaceChildren(...[
       criar('div', { className: 'cab' }, criar('h1', { id: 'det-titulo', textContent: `${c.emoji} ${c.nome}` }), Object.assign(botao('✕', () => dlg.close(), 'redondo'), { ariaLabel: 'Fechar' })),
-      criar('img', { src: urlFoto(o), alt: `Foto: ${c.nome}` }),
+      temDepois(o)
+        ? criar('div', { className: 'duas' }, ...[['Antes', false], ['Depois', true]].map(([t, d]) => criar('figure', {}, criar('img', { src: urlFoto(o, d), alt: `${t}: ${c.nome}` }), criar('figcaption', { textContent: t }))))
+        : criar('img', { src: urlFoto(o), alt: `Foto: ${c.nome}` }),
       criar('div', {}, ...selos(o)),
+      ...(o.status === 'resolvida' ? [] : [criar('p', { className: 'nota', textContent: `Por que essa prioridade: ${M.prioridade(o, todas()).motivos.join(', ')}.` })]),
       o.descricao && criar('p', { textContent: o.descricao }),
       criar('p', { textContent: `📌 ${[o.endereco, o.bairro].filter(Boolean).join(' · ') || 'Sem endereço'}` }),
       criar('p', { className: 'nota', textContent: `${o.lat.toFixed(6)}, ${o.lng.toFixed(6)}${o.precisao ? ` (±${o.precisao} m)` : ''} · ${data(o.criada_em)}` }),
@@ -364,8 +485,9 @@
         criar('a', { className: 'botao', href: M.linkMapa(o), target: '_blank', rel: 'noopener', textContent: 'Rota' })),
       ...(podeEditar ? [
         o.remota && !o.publicada && criar('div', { className: 'linha' }, botao('Aprovar e mostrar no mapa', () => mudar({ publicada: true }), 'principal')),
+        (o.remota || !temServidor()) && criar('div', { className: 'linha' }, criar('label', { className: 'botao' }, temDepois(o) ? '📷 Trocar foto do conserto' : '📷 Foto do conserto (marca como resolvida)', entradaDepois)),
         seletor('Situação', M.STATUS, 'status'), seletor('Tipo', M.CATEGORIAS, 'categoria'), seletor('Gravidade', M.GRAVIDADES, 'gravidade')] : []),
-      ...(podeEditar || !o.remota ? [criar('div', { className: 'linha' }, botao('Apagar', apagar, 'perigo'))] : []));
+      ...(podeEditar || !o.remota ? [criar('div', { className: 'linha' }, botao('Apagar', apagar, 'perigo'))] : [])].filter(Boolean));
     if (!dlg.open) dlg.showModal();
   }
   async function compartilhar(o) {
@@ -391,7 +513,8 @@
       const itens = [];
       for (const o of todas()) {
         const foto = o.remota ? await fetch(urlFoto(o)).then((r) => { if (!r.ok) throw new Error('foto indisponível'); return r.blob(); }) : o.foto;
-        itens.push({ ...M.validar(o), foto: await emBase64(foto) });
+        const depois = temDepois(o) && (o.remota ? await fetch(urlFoto(o, true)).then((r) => { if (!r.ok) throw new Error('foto indisponível'); return r.blob(); }) : o.depois);
+        itens.push({ ...M.validar(o), foto: await emBase64(foto), ...(depois && { depois: await emBase64(depois) }) });
       }
       baixar(`problemas-${hoje()}.json`, JSON.stringify({ formato: 'mapa-problemas', versao: 1, itens }), 'application/json');
     } catch (e) { avisar(`Não consegui gerar a cópia: ${e.message}`); }
@@ -405,9 +528,12 @@
       for (const item of j.itens) {
         try {
           const o = M.validar(item); if (ids.has(o.id)) continue;
-          const b = Uint8Array.from(atob(item.foto), (x) => x.charCodeAt(0));
-          if (b[0] !== 0xff || b[1] !== 0xd8) throw new Error('foto inválida');
-          o.foto = new Blob([b], { type: 'image/jpeg' }); o.enviada = false;
+          const abrir = (t) => {
+            const b = Uint8Array.from(atob(t), (x) => x.charCodeAt(0));
+            if (b[0] !== 0xff || b[1] !== 0xd8) throw new Error('foto inválida');
+            return new Blob([b], { type: 'image/jpeg' });
+          };
+          o.foto = abrir(item.foto); if (item.depois) o.depois = abrir(item.depois); o.enviada = false;
           await gravar(o); estado.locais.push(o); ids.add(o.id); ok++;
         } catch { ruins++; }
       }
@@ -447,7 +573,10 @@
     const entrada = (s, fn) => { $(s).onchange = (e) => { const a = [...e.target.files]; e.target.value = ''; fn(a); }; };
     entrada('#in-camera', (a) => receber(a, true)); entrada('#in-galeria', (a) => receber(a, false)); entrada('#in-copia', (a) => a[0] && abrirCopia(a[0]));
     $('#form-novo').onsubmit = salvar;
-    const descartar = () => { if (confirm('Descartar esta foto?')) proxima(); };
+    const descartar = () => {
+      if (novo && novo.ronda) { fila = []; proxima(); return; } // as fotos da ronda continuam guardadas
+      if (confirm('Descartar esta foto?')) proxima();
+    };
     $('#novo-fechar').onclick = descartar;
     $('#dlg-novo').addEventListener('cancel', (e) => { if (e.target !== e.currentTarget) return; e.preventDefault(); descartar(); });
     $('#dlg-novo').addEventListener('close', () => { novo = null; fila = []; });
@@ -462,6 +591,15 @@
         marcadorEu = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: 'eu', iconSize: [16, 16] }), interactive: false, keyboard: false }).addTo(mapa);
       } catch (e) { avisar(e.message); }
     };
+    $('#btn-ronda').onclick = () => { mostrarRonda(); $('#dlg-ronda').showModal(); };
+    $('#ronda-iniciar').onclick = iniciarRonda; $('#ronda-ia').onclick = separarComIa; $('#ronda-rever').onclick = reverRonda;
+    $('#ronda-fechar').onclick = () => $('#dlg-ronda').close();
+    $('#dlg-ronda').addEventListener('close', () => { separando = false; encerrarRonda(); });
+    $('#ronda-apagar').onclick = async () => {
+      if (!confirm(`Apagar as ${estado.ronda.length} fotos da ronda que ainda não foram salvas no mapa?`)) return;
+      separando = false; await bd('readwrite', (s) => s.clear(), 'ronda'); estado.ronda = []; mostrarRonda('Fotos da ronda apagadas.');
+    };
+    $('#btn-nada').onclick = async () => { const r = novo && novo.ronda; if (r) { await tirarDaRonda(r); proxima(); } };
     $('#btn-menu').onclick = abrirMenu;
     document.querySelectorAll('[data-fechar]').forEach((b) => { b.onclick = () => b.closest('dialog').close(); });
     $('#exp-csv').onclick = () => baixar(`problemas-${hoje()}.csv`, M.csv(filtradas()), 'text/csv;charset=utf-8');
@@ -479,13 +617,13 @@
       d.addEventListener('pointerup', (e) => { if (apertou && fora(e)) d.close(); });
     });
     window.addEventListener('online', atualizar);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) atualizar(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { segurarTela(); atualizar(); } });
   }
   async function atualizar() { await conectar(); await sincronizar(); if (!estado.servidor && !temServidor()) estado.remotos = []; desenhar(); }
 
   async function iniciar() {
     ligar();
-    try { estado.locais = await lerLocais(); } catch (e) { avisar(`Este navegador não deixa guardar registros: ${e.message}`); }
+    try { estado.locais = await lerLocais(); estado.ronda = await bd('readonly', (s) => s.getAll(), 'ronda'); mostrarRonda(); } catch (e) { avisar(`Este navegador não deixa guardar registros: ${e.message}`); }
     desenhar();
     fetch('../api/bairros.json').then((r) => r.json()).then((j) => {
       estado.bairros = j.regioes.flatMap((r) => r.bairros.map((b) => b.nome));
